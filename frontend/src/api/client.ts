@@ -56,18 +56,18 @@ export interface TokenData {
 // API Types (matching FastAPI schemas)
 export interface UserProfile {
   id: string
-  name: string
-  age: number
-  sex: 'male' | 'female'
-  height_inches: number
-  weight_lbs: number
-  activity_level: string
-  goal: string
-  phase: string
-  target_calories: number
-  target_protein: number
-  target_fat: number
-  target_carbs: number
+  name: string | null
+  age: number | null
+  sex: 'male' | 'female' | null
+  height_inches: number | null
+  current_weight_lbs: number | null
+  target_weight_lbs: number | null
+  goal_type: 'cut' | 'bulk' | 'recomp' | 'maintain' | null
+  tdee: number | null
+  target_calories: number | null
+  target_protein_g: number | null
+  target_carbs_g: number | null
+  target_fat_g: number | null
 }
 
 export interface WeightEntry {
