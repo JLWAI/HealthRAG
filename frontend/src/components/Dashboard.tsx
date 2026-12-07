@@ -4,6 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { WeightChart } from '@/components/WeightChart'
+import { NutritionTargets } from '@/components/NutritionTargets'
+import { useTargets } from '@/hooks/useTargets'
 import { useProfile, useDailyNutrition, useWeightTrend, useLogWeight, useToday } from '@/hooks/useApi'
 
 // Metric Card Component
@@ -95,17 +97,17 @@ function MacroProgress({
 }: {
   label: string
   current: number
-  target: number
+  target?: number
   color: string
 }) {
-  const percentage = Math.min((current / target) * 100, 100)
+  const percentage = target ? Math.min((current / target) * 100, 100) : 0
 
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-sm">
         <span>{label}</span>
         <span>
-          {current}g / {target}g
+          {current}g / {target ?? '--'}g
         </span>
       </div>
       <div className="h-2 rounded-full bg-muted">
@@ -124,6 +126,8 @@ export function Dashboard() {
   const { data: profile, isLoading: profileLoading } = useProfile()
   const { data: nutrition } = useDailyNutrition(today)
   const { data: weightTrend } = useWeightTrend(7)
+  const { data: targets } = useTargets()
+  const target = targets?.effective
 
   // Get latest weight from trend
   const latestWeight = weightTrend?.[weightTrend.length - 1]
@@ -162,6 +166,8 @@ export function Dashboard() {
         )}
       </div>
 
+      <NutritionTargets />
+
       {/* Key Metrics */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <MetricCard
@@ -174,14 +180,14 @@ export function Dashboard() {
         <MetricCard
           title="Calories"
           value={nutrition?.total_calories || 0}
-          subValue={`/ ${profile?.target_calories || 2000} cal`}
+          subValue={`/ ${target?.calories ?? '--'} cal`}
           icon={Utensils}
           color="text-orange-500"
         />
         <MetricCard
           title="Protein"
           value={`${nutrition?.total_protein || 0}g`}
-          subValue={`/ ${profile?.target_protein || 150}g`}
+          subValue={`/ ${target?.protein_g ?? '--'}g`}
           icon={Dumbbell}
           color="text-red-500"
         />
@@ -210,19 +216,19 @@ export function Dashboard() {
             <MacroProgress
               label="Protein"
               current={nutrition?.total_protein || 0}
-              target={profile?.target_protein || 150}
+              target={target?.protein_g}
               color="bg-red-500"
             />
             <MacroProgress
               label="Carbs"
               current={nutrition?.total_carbs || 0}
-              target={profile?.target_carbs || 200}
+              target={target?.carbs_g}
               color="bg-yellow-500"
             />
             <MacroProgress
               label="Fat"
               current={nutrition?.total_fat || 0}
-              target={profile?.target_fat || 70}
+              target={target?.fat_g}
               color="bg-blue-500"
             />
           </CardContent>

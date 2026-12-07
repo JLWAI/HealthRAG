@@ -50,11 +50,12 @@ export function useWeightTrend(days?: number) {
       const { data } = await api.getWeightTrend(days)
       // API returns { entries: [...], ewma_alpha, latest_trend, ... }
       // Transform to array format expected by frontend
-      const entries = (data as { entries?: Array<{ date: string; weight_lbs: number; trend_weight_lbs: number }> })?.entries || []
+      const entries = (data as unknown as { entries?: Array<{ date: string; weight_lbs: number; trend_weight_lbs: number }> })?.entries || []
       return entries.map(entry => ({
         date: entry.date,
         weight_lbs: entry.weight_lbs,
         trend_weight: entry.trend_weight_lbs,
+        seven_day_avg: undefined as number | undefined, // not provided by the API
       }))
     },
   })

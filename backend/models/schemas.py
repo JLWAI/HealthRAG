@@ -30,14 +30,18 @@ class UserProfileBase(BaseModel):
     equipment_access: Optional[str] = Field(None, pattern="^(minimal|home_gym|planet_fitness|commercial_gym)$")
 
 
+ACTIVITY_PATTERN = "^(sedentary|lightly_active|moderately_active|very_active|extremely_active)$"
+
+
 class UserProfileCreate(UserProfileBase):
     """Schema for creating a new user profile"""
-    email: EmailStr
+    email: Optional[EmailStr] = None  # Ignored: the email comes from the auth token
+    activity_level: Optional[str] = Field(None, pattern=ACTIVITY_PATTERN)
 
 
 class UserProfileUpdate(UserProfileBase):
     """Schema for updating user profile (all fields optional)"""
-    pass
+    activity_level: Optional[str] = Field(None, pattern=ACTIVITY_PATTERN)
 
 
 class UserProfileResponse(UserProfileBase):
@@ -57,6 +61,32 @@ class UserProfileResponse(UserProfileBase):
 
     class Config:
         from_attributes = True  # Enable ORM mode for SQLAlchemy models
+
+
+class MacroTargets(BaseModel):
+    """Manually entered daily calorie and macro targets"""
+    calories: int = Field(ge=800, le=10000)
+    protein_g: int = Field(ge=0, le=1000)
+    carbs_g: int = Field(ge=0, le=2000)
+    fat_g: int = Field(ge=0, le=500)
+
+
+class CalculatedTargets(BaseModel):
+    """Targets as returned (formula output is not bound by manual-entry limits)"""
+    calories: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+
+
+class TargetsResponse(BaseModel):
+    """Schema for the nutrition targets API response"""
+    activity_level: str
+    bmr: Optional[float] = None
+    tdee: Optional[float] = None
+    calculated: Optional[CalculatedTargets] = None
+    effective: Optional[CalculatedTargets] = None
+    is_custom: bool
 
 
 # ============================================
