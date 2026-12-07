@@ -5,9 +5,16 @@ Defines data validation models for all API endpoints.
 Separates from SQLAlchemy models for clean API contracts.
 """
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
+
+
+def _date_to_datetime(value):
+    """The SQLite loggers only store a date; read it as midnight."""
+    if isinstance(value, str) and len(value) == 10:
+        return f"{value}T00:00:00"
+    return value
 
 
 # ============================================
@@ -84,6 +91,8 @@ class WorkoutSetResponse(WorkoutSetBase):
     session_id: int
     timestamp: datetime
 
+    _timestamp = field_validator("timestamp", mode="before")(_date_to_datetime)
+
     class Config:
         from_attributes = True
 
@@ -106,6 +115,8 @@ class WorkoutSessionResponse(WorkoutSessionBase):
     user_id: str
     created_at: datetime
     sets: List[WorkoutSetResponse] = []
+
+    _created_at = field_validator("created_at", mode="before")(_date_to_datetime)
 
     class Config:
         from_attributes = True
@@ -183,6 +194,9 @@ class FoodEntryResponse(FoodEntryBase):
     id: int
     user_id: str
     timestamp: datetime
+    meal_type: Optional[str] = None  # Streamlit also stores "meal"
+
+    _timestamp = field_validator("timestamp", mode="before")(_date_to_datetime)
 
     class Config:
         from_attributes = True

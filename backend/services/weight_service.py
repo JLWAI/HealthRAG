@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Dict, Tuple
 from datetime import date, timedelta
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 # Add src directory to path for imports
@@ -42,39 +43,45 @@ class WeightService:
         notes: Optional[str] = None
     ) -> WeightEntry:
         """
-        Create a new weight entry with EWMA trend calculation.
+        Create or update the user's weight entry for a date.
+
+        Trends for all of the user's entries are recomputed in date order, so
+        backdated and corrected weights also fix every later trend value.
 
         Args:
             db: SQLAlchemy database session
             user_id: User UUID
             weight_lbs: Weight in pounds
             entry_date: Date (YYYY-MM-DD)
-            notes: Optional notes
+            notes: Optional notes (None keeps existing notes on update)
 
         Returns:
             WeightEntry object with calculated trend_weight_lbs
         """
-        # Get all previous weights for trend calculation
-        previous_weights = self.get_weight_entries(db, user_id)
+        for attempt in (1, 2):
+            weight_entry = db.query(WeightEntry).filter(
+                WeightEntry.user_id == user_id,
+                WeightEntry.date == entry_date
+            ).first()
 
-        # Calculate new trend weight
-        weights = [w.weight_lbs for w in previous_weights]
-        weights.append(weight_lbs)  # Add current weight
+            if weight_entry is None:
+                weight_entry = WeightEntry(user_id=user_id, date=entry_date)
+                db.add(weight_entry)
 
-        trend_weights = calculate_trend_weight(weights, alpha=self.alpha)
-        new_trend_weight = trend_weights[-1]  # Latest trend value
+            weight_entry.weight_lbs = weight_lbs
+            if notes is not None:
+                weight_entry.notes = notes
 
-        # Create weight entry
-        weight_entry = WeightEntry(
-            user_id=user_id,
-            date=entry_date,
-            weight_lbs=weight_lbs,
-            trend_weight_lbs=new_trend_weight,
-            notes=notes
-        )
+            try:
+                db.flush()  # Session has autoflush off
+                break
+            except IntegrityError:
+                # A concurrent request inserted the same date: update that row
+                db.rollback()
+                if attempt == 2:
+                    raise
 
-        db.add(weight_entry)
-        db.commit()
+        self.recalculate_all_trends(db, user_id)  # commits
         db.refresh(weight_entry)
 
         return weight_entry

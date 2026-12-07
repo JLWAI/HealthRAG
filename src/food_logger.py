@@ -13,6 +13,34 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 
+# Built-in foods, visible to every user. All other foods are private to their owner.
+STARTER_FOODS = [
+    # Proteins
+    ("Chicken Breast", None, "100g", 165, 31, 0, 3.6, "user"),
+    ("Salmon", None, "100g", 208, 20, 0, 13, "user"),
+    ("Egg", None, "1 large", 78, 6.3, 0.6, 5.3, "user"),
+    ("Greek Yogurt", "Plain", "1 cup (227g)", 100, 17, 6, 0.7, "user"),
+    ("Protein Powder", "Whey", "1 scoop (30g)", 120, 24, 3, 1.5, "user"),
+
+    # Carbs
+    ("White Rice", "Cooked", "1 cup (158g)", 205, 4.2, 45, 0.4, "user"),
+    ("Oatmeal", "Cooked", "1 cup (234g)", 166, 5.9, 28, 3.6, "user"),
+    ("Banana", None, "1 medium (118g)", 105, 1.3, 27, 0.4, "user"),
+    ("Sweet Potato", "Baked", "1 medium (114g)", 103, 2.3, 24, 0.2, "user"),
+    ("Whole Wheat Bread", None, "1 slice (28g)", 80, 4, 14, 1, "user"),
+
+    # Fats
+    ("Almonds", None, "1 oz (28g)", 164, 6, 6, 14, "user"),
+    ("Peanut Butter", None, "2 tbsp (32g)", 188, 8, 7, 16, "user"),
+    ("Avocado", None, "1/2 medium (68g)", 114, 1.4, 6, 10.5, "user"),
+    ("Olive Oil", None, "1 tbsp (14g)", 119, 0, 0, 13.5, "user"),
+
+    # Mixed
+    ("Apple", None, "1 medium (182g)", 95, 0.5, 25, 0.3, "user"),
+    ("Broccoli", "Cooked", "1 cup (156g)", 55, 3.7, 11, 0.6, "user"),
+]
+
+
 @dataclass
 class Food:
     """Food item with nutritional information"""
@@ -66,6 +94,10 @@ class FoodLogger:
     - Custom user foods
     - Daily nutrition summaries
     - Weekly/monthly averages (for adaptive TDEE)
+
+    Ownership: every method takes an optional user_id. None means the local
+    owner (the Streamlit app and rows created before user scoping), stored as
+    NULL. A user only ever sees their own entries and their own or shared foods.
     """
 
     def __init__(self, db_path: str = "data/food_log.db"):
@@ -116,12 +148,45 @@ class FoodLogger:
             )
         """)
 
+        conn.commit()
+        self._migrate_user_scoping(conn)
+
         # Create indexes
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_food_entries_user_date ON food_entries(user_id, date)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_food_entries_date ON food_entries(date)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_foods_name ON foods(name)")
 
         conn.commit()
         conn.close()
+
+    def _migrate_user_scoping(self, conn):
+        """
+        Add ownership columns to databases created before user scoping.
+
+        Additive only: existing rows keep user_id NULL (local owner). Existing
+        foods stay private to the local owner except unmodified starter foods.
+        """
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            def columns(table):
+                return {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+            if "user_id" not in columns("food_entries"):
+                conn.execute("ALTER TABLE food_entries ADD COLUMN user_id TEXT")
+            if "user_id" not in columns("foods"):
+                conn.execute("ALTER TABLE foods ADD COLUMN user_id TEXT")
+            if "shared" not in columns("foods"):
+                conn.execute("ALTER TABLE foods ADD COLUMN shared INTEGER NOT NULL DEFAULT 0")
+                conn.executemany("""
+                    UPDATE foods SET shared = 1
+                    WHERE name = ? AND brand IS ? AND serving_size = ? AND calories = ?
+                      AND protein_g = ? AND carbs_g = ? AND fat_g = ? AND source = ?
+                      AND barcode IS NULL
+                """, STARTER_FOODS)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
     def _add_starter_foods(self):
         """Add common starter foods if database is empty"""
@@ -132,52 +197,25 @@ class FoodLogger:
         count = cursor.fetchone()[0]
 
         if count == 0:
-            # Add common foods for quick start
-            starter_foods = [
-                # Proteins
-                ("Chicken Breast", None, "100g", 165, 31, 0, 3.6, "user"),
-                ("Salmon", None, "100g", 208, 20, 0, 13, "user"),
-                ("Egg", None, "1 large", 78, 6.3, 0.6, 5.3, "user"),
-                ("Greek Yogurt", "Plain", "1 cup (227g)", 100, 17, 6, 0.7, "user"),
-                ("Protein Powder", "Whey", "1 scoop (30g)", 120, 24, 3, 1.5, "user"),
-
-                # Carbs
-                ("White Rice", "Cooked", "1 cup (158g)", 205, 4.2, 45, 0.4, "user"),
-                ("Oatmeal", "Cooked", "1 cup (234g)", 166, 5.9, 28, 3.6, "user"),
-                ("Banana", None, "1 medium (118g)", 105, 1.3, 27, 0.4, "user"),
-                ("Sweet Potato", "Baked", "1 medium (114g)", 103, 2.3, 24, 0.2, "user"),
-                ("Whole Wheat Bread", None, "1 slice (28g)", 80, 4, 14, 1, "user"),
-
-                # Fats
-                ("Almonds", None, "1 oz (28g)", 164, 6, 6, 14, "user"),
-                ("Peanut Butter", None, "2 tbsp (32g)", 188, 8, 7, 16, "user"),
-                ("Avocado", None, "1/2 medium (68g)", 114, 1.4, 6, 10.5, "user"),
-                ("Olive Oil", None, "1 tbsp (14g)", 119, 0, 0, 13.5, "user"),
-
-                # Mixed
-                ("Apple", None, "1 medium (182g)", 95, 0.5, 25, 0.3, "user"),
-                ("Broccoli", "Cooked", "1 cup (156g)", 55, 3.7, 11, 0.6, "user"),
-            ]
-
-            for food in starter_foods:
+            for food in STARTER_FOODS:
                 cursor.execute("""
-                    INSERT OR IGNORE INTO foods (name, brand, serving_size, calories, protein_g, carbs_g, fat_g, source)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO foods (name, brand, serving_size, calories, protein_g, carbs_g, fat_g, source, shared)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """, food)
 
             conn.commit()
 
         conn.close()
 
-    def add_food(self, food: Food) -> int:
+    def add_food(self, food: Food, user_id: Optional[str] = None) -> int:
         """Add new food to database"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
         try:
             cursor.execute("""
-                INSERT INTO foods (name, brand, serving_size, calories, protein_g, carbs_g, fat_g, source, barcode)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO foods (name, brand, serving_size, calories, protein_g, carbs_g, fat_g, source, barcode, user_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 food.name,
                 food.brand,
@@ -187,7 +225,8 @@ class FoodLogger:
                 food.carbs_g,
                 food.fat_g,
                 food.source,
-                food.barcode
+                food.barcode,
+                user_id
             ))
 
             food_id = cursor.lastrowid
@@ -199,13 +238,18 @@ class FoodLogger:
             cursor.execute("""
                 SELECT id FROM foods
                 WHERE name = ? AND brand IS ? AND serving_size = ?
-            """, (food.name, food.brand, food.serving_size))
-            return cursor.fetchone()[0]
+                  AND (user_id IS ? OR shared = 1)
+            """, (food.name, food.brand, food.serving_size, user_id))
+            row = cursor.fetchone()
+            if row is None:
+                # Never hand out (or reveal the contents of) another user's food
+                raise ValueError("A food with this name, brand and serving size cannot be added")
+            return row[0]
 
         finally:
             conn.close()
 
-    def search_foods(self, query: str, limit: int = 20) -> List[Food]:
+    def search_foods(self, query: str, limit: int = 20, user_id: Optional[str] = None) -> List[Food]:
         """
         Search foods by name with fuzzy matching.
 
@@ -220,7 +264,8 @@ class FoodLogger:
 
         cursor.execute("""
             SELECT * FROM foods
-            WHERE LOWER(name) LIKE ? OR LOWER(brand) LIKE ?
+            WHERE (LOWER(name) LIKE ? OR LOWER(brand) LIKE ?)
+              AND (user_id IS ? OR shared = 1)
             ORDER BY
                 CASE
                     WHEN LOWER(name) = LOWER(?) THEN 1
@@ -229,20 +274,20 @@ class FoodLogger:
                 END,
                 name
             LIMIT ?
-        """, (search_pattern, search_pattern, query, f"{query.lower()}%", limit))
+        """, (search_pattern, search_pattern, user_id, query, f"{query.lower()}%", limit))
 
         rows = cursor.fetchall()
         conn.close()
 
         return [self._row_to_food(row) for row in rows]
 
-    def get_food(self, food_id: int) -> Optional[Food]:
+    def get_food(self, food_id: int, user_id: Optional[str] = None) -> Optional[Food]:
         """Get food by ID"""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        cursor.execute("SELECT * FROM foods WHERE id = ?", (food_id,))
+        cursor.execute("SELECT * FROM foods WHERE id = ? AND (user_id IS ? OR shared = 1)", (food_id, user_id))
         row = cursor.fetchone()
         conn.close()
 
@@ -254,7 +299,8 @@ class FoodLogger:
         servings: float,
         log_date: Optional[str] = None,
         meal_type: Optional[str] = None,
-        notes: Optional[str] = None
+        notes: Optional[str] = None,
+        user_id: Optional[str] = None
     ) -> int:
         """
         Log food consumption.
@@ -273,7 +319,7 @@ class FoodLogger:
             log_date = date.today().isoformat()
 
         # Get food details
-        food = self.get_food(food_id)
+        food = self.get_food(food_id, user_id)
         if not food:
             raise ValueError(f"Food ID {food_id} not found")
 
@@ -288,9 +334,9 @@ class FoodLogger:
 
         cursor.execute("""
             INSERT INTO food_entries (
-                date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (log_date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes))
+                date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes, user_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (log_date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes, user_id))
 
         entry_id = cursor.lastrowid
         conn.commit()
@@ -298,7 +344,7 @@ class FoodLogger:
 
         return entry_id
 
-    def get_daily_nutrition(self, log_date: Optional[str] = None) -> DailyNutrition:
+    def get_daily_nutrition(self, log_date: Optional[str] = None, user_id: Optional[str] = None) -> DailyNutrition:
         """Get nutrition summary for a specific date"""
         if log_date is None:
             log_date = date.today().isoformat()
@@ -314,9 +360,9 @@ class FoodLogger:
                 f.name as food_name
             FROM food_entries fe
             JOIN foods f ON fe.food_id = f.id
-            WHERE fe.date = ?
+            WHERE fe.date = ? AND fe.user_id IS ?
             ORDER BY fe.created_at
-        """, (log_date,))
+        """, (log_date, user_id))
 
         rows = cursor.fetchall()
         conn.close()
@@ -362,7 +408,8 @@ class FoodLogger:
     def get_weekly_average(
         self,
         end_date: Optional[str] = None,
-        days: int = 7
+        days: int = 7,
+        user_id: Optional[str] = None
     ) -> Dict:
         """
         Get weekly average nutrition (for adaptive TDEE calculation).
@@ -390,9 +437,9 @@ class FoodLogger:
                 SUM(carbs_g) as daily_carbs,
                 SUM(fat_g) as daily_fat
             FROM food_entries
-            WHERE date BETWEEN ? AND ?
+            WHERE date BETWEEN ? AND ? AND user_id IS ?
             GROUP BY date
-        """, (start_date, end_date))
+        """, (start_date, end_date, user_id))
 
         rows = cursor.fetchall()
         conn.close()
@@ -426,15 +473,15 @@ class FoodLogger:
             'avg_fat_g': avg_fat
         }
 
-    def delete_entry(self, entry_id: int):
+    def delete_entry(self, entry_id: int, user_id: Optional[str] = None):
         """Delete food entry"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM food_entries WHERE id = ?", (entry_id,))
+        cursor.execute("DELETE FROM food_entries WHERE id = ? AND user_id IS ?", (entry_id, user_id))
         conn.commit()
         conn.close()
 
-    def get_recent_foods(self, days: int = 14, limit: int = 10) -> List[Food]:
+    def get_recent_foods(self, days: int = 14, limit: int = 10, user_id: Optional[str] = None) -> List[Food]:
         """
         Get most frequently logged foods from recent days.
 
@@ -461,11 +508,11 @@ class FoodLogger:
                 MAX(fe.created_at) as last_logged
             FROM foods f
             JOIN food_entries fe ON f.id = fe.food_id
-            WHERE fe.date >= ?
+            WHERE fe.date >= ? AND fe.user_id IS ?
             GROUP BY f.id
             ORDER BY log_count DESC, last_logged DESC
             LIMIT ?
-        """, (cutoff_date, limit))
+        """, (cutoff_date, user_id, limit))
 
         rows = cursor.fetchall()
         conn.close()
@@ -476,7 +523,8 @@ class FoodLogger:
         self,
         source_date: str,
         target_date: Optional[str] = None,
-        meal_types: Optional[List[str]] = None
+        meal_types: Optional[List[str]] = None,
+        user_id: Optional[str] = None
     ) -> int:
         """
         Copy all meals from one date to another.
@@ -505,15 +553,15 @@ class FoodLogger:
             if meal_types:
                 placeholders = ','.join('?' * len(meal_types))
                 meal_filter = f"AND meal_type IN ({placeholders})"
-                params = [source_date] + meal_types
+                params = [source_date, user_id] + meal_types
             else:
                 meal_filter = ""
-                params = [source_date]
+                params = [source_date, user_id]
 
             # Get entries to copy
             cursor.execute(f"""
                 SELECT * FROM food_entries
-                WHERE date = ? {meal_filter}
+                WHERE date = ? AND user_id IS ? {meal_filter}
                 ORDER BY created_at
             """, params)
 
@@ -525,8 +573,8 @@ class FoodLogger:
             for entry in entries_to_copy:
                 cursor.execute("""
                     INSERT INTO food_entries (
-                        date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        date, food_id, servings, calories, protein_g, carbs_g, fat_g, meal_type, notes, user_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     target_date,
                     entry['food_id'],
@@ -536,7 +584,8 @@ class FoodLogger:
                     entry['carbs_g'],
                     entry['fat_g'],
                     entry['meal_type'],
-                    f"Copied from {source_date}" + (f" - {entry['notes']}" if entry['notes'] else "")
+                    f"Copied from {source_date}" + (f" - {entry['notes']}" if entry['notes'] else ""),
+                    user_id
                 ))
                 copied_count += 1
 
@@ -549,7 +598,7 @@ class FoodLogger:
         finally:
             conn.close()
 
-    def get_favorites(self, limit: int = 20) -> List[Food]:
+    def get_favorites(self, limit: int = 20, user_id: Optional[str] = None) -> List[Food]:
         """
         Get favorite foods (starred by user).
 
@@ -557,7 +606,7 @@ class FoodLogger:
         For now, returns same as get_recent_foods().
         """
         # TODO: Implement favorites table with star/unstar functionality
-        return self.get_recent_foods(days=30, limit=limit)
+        return self.get_recent_foods(days=30, limit=limit, user_id=user_id)
 
     def guess_meal_type(self) -> str:
         """

@@ -546,7 +546,7 @@ class MealTemplateManager:
                    MAX(fe.date) as last_logged
             FROM foods f
             JOIN food_entries fe ON f.id = fe.food_id
-            WHERE f.id NOT IN (
+            WHERE fe.user_id IS NULL AND f.id NOT IN (
                 SELECT DISTINCT food_id FROM template_foods
             )
             GROUP BY f.id

@@ -80,6 +80,7 @@ async def log_food_entry(
     try:
         # Add food to database if not exists
         food_id = food_service.add_food(
+            user_id=current_user.user_id,
             name=request.food_name,
             serving_size=request.serving_size or "1 serving",
             calories=request.calories,
@@ -243,7 +244,7 @@ async def search_foods(
         List of FoodSearchResult objects
     """
     try:
-        foods = food_service.search_foods(q, limit)
+        foods = food_service.search_foods(current_user.user_id, q, limit)
 
         return [
             FoodSearchResult(

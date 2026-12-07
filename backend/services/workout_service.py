@@ -15,6 +15,7 @@ src_path = Path(__file__).parent.parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
 from workout_logger import WorkoutLogger, WorkoutLog, WorkoutSet
+from services.ownership import storage_owner
 
 
 class WorkoutService:
@@ -95,7 +96,7 @@ class WorkoutService:
         )
 
         # Log workout and return ID
-        return self.logger.log_workout(workout)
+        return self.logger.log_workout(workout, storage_owner(user_id))
 
     def get_workout_session(self, workout_id: int, user_id: str) -> Optional[WorkoutLog]:
         """
@@ -108,8 +109,7 @@ class WorkoutService:
         Returns:
             WorkoutLog object or None if not found
         """
-        # TODO: Add user_id authorization check
-        return self.logger.get_workout(workout_id)
+        return self.logger.get_workout(workout_id, storage_owner(user_id))
 
     def get_workouts_by_date_range(
         self,
@@ -131,8 +131,7 @@ class WorkoutService:
         if end_date is None:
             end_date = date.today().isoformat()
 
-        # TODO: Add user_id filtering in query
-        return self.logger.get_workouts_by_date_range(start_date, end_date)
+        return self.logger.get_workouts_by_date_range(start_date, end_date, storage_owner(user_id))
 
     def get_recent_workouts(self, user_id: str, limit: int = 10) -> List[WorkoutLog]:
         """
@@ -145,8 +144,7 @@ class WorkoutService:
         Returns:
             List of WorkoutLog objects (most recent first)
         """
-        # TODO: Add user_id filtering in query
-        return self.logger.get_recent_workouts(limit)
+        return self.logger.get_recent_workouts(limit, storage_owner(user_id))
 
     def delete_workout_session(self, workout_id: int, user_id: str) -> bool:
         """
@@ -157,12 +155,9 @@ class WorkoutService:
             user_id: User UUID (for authorization)
 
         Returns:
-            True if deleted, False if not found
+            True if deleted, False if not found or owned by someone else
         """
-        # TODO: Add user_id authorization check
-        # TODO: Add delete method to WorkoutLogger
-        # For now, return False (not implemented)
-        return False
+        return self.logger.delete_workout(workout_id, storage_owner(user_id))
 
 
 # Singleton instance

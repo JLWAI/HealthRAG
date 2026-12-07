@@ -13,17 +13,22 @@ import os
 
 from models.schemas import LoginRequest, SignupRequest, Token, TokenData
 from config import settings
+from services.ownership import LOCAL_DEV_USER_ID
 
 router = APIRouter()
 security = HTTPBearer()
 
+# Credentials are "configured" when provided and not placeholders
+SUPABASE_CONFIGURED = bool(
+    settings.supabase_url and settings.supabase_key and
+    not settings.supabase_url.startswith("https://placeholder") and
+    settings.supabase_key != "placeholder-anon-key"
+)
+
 # Initialize Supabase client (optional - will be None if not configured)
 supabase: Client = None
 try:
-    # Only initialize if credentials are provided and not placeholders
-    if (settings.supabase_url and settings.supabase_key and
-        not settings.supabase_url.startswith("https://placeholder") and
-        settings.supabase_key != "placeholder-anon-key"):
+    if SUPABASE_CONFIGURED:
         supabase = create_client(
             settings.supabase_url,
             settings.supabase_key
@@ -105,19 +110,21 @@ def decode_access_token(token: str) -> TokenData:
 
 # Dev mode user for local testing (when Supabase is not configured)
 DEV_USER = TokenData(
-    user_id="dev-user-local-testing",
+    user_id=LOCAL_DEV_USER_ID,
     email="dev@healthrag.local"
 )
 
-# Check if we're in dev mode (Supabase not configured)
-DEV_MODE = supabase is None
+# Auth bypass requires BOTH no Supabase credentials AND ENVIRONMENT=development.
+# A production deploy with missing credentials, or a failed client init, must not
+# silently turn every request into the shared dev user.
+DEV_MODE = not SUPABASE_CONFIGURED and settings.environment.strip().lower() == "development"
 
 
 async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> TokenData:
     """
     Dependency to get current authenticated user from JWT token.
 
-    In DEV_MODE (Supabase not configured), returns a test user for local development.
+    In DEV_MODE (development environment without Supabase), returns a test user for local development.
 
     Args:
         credentials: HTTP Bearer token from request header
@@ -136,6 +143,12 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     if DEV_MODE:
         # In dev mode, return test user without requiring valid token
         return DEV_USER
+    # An empty or example secret would let anyone sign a token for any user
+    if not settings.jwt_secret_key or settings.jwt_secret_key.startswith("your-"):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication is not configured: set JWT_SECRET_KEY."
+        )
     return decode_access_token(credentials.credentials)
 
 
@@ -240,14 +253,9 @@ async def logout(current_user: TokenData = Depends(get_current_user)):
     until expiration. The mobile app should discard the token.
     """
     check_auth_enabled()
-    try:
-        supabase.auth.sign_out()
-        return {"message": "Logged out successfully"}
-    except Exception as e:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Logout failed: {str(e)}"
-        )
+    # Do not call supabase.auth.sign_out(): the client is shared by all requests,
+    # so it would sign out whichever user logged in last, not the caller.
+    return {"message": "Logged out successfully"}
 
 
 @router.get("/me", response_model=TokenData, tags=["Authentication"])
