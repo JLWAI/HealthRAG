@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import type { FoodEntry } from '@/api/client'
+import type { FoodSearchSource, NewFoodEntry } from '@/api/client'
 
 // Query keys for cache management
 export const queryKeys = {
@@ -8,8 +8,7 @@ export const queryKeys = {
   weights: (days?: number) => ['weights', days] as const,
   weightTrend: (days?: number) => ['weightTrend', days] as const,
   dailyNutrition: (date?: string) => ['dailyNutrition', date] as const,
-  foodLog: (date?: string) => ['foodLog', date] as const,
-  foodSearch: (query: string) => ['foodSearch', query] as const,
+  foodSearch: (query: string, source: FoodSearchSource) => ['foodSearch', source, query] as const,
   workouts: ['workouts'] as const,
 }
 
@@ -88,22 +87,11 @@ export function useDailyNutrition(date?: string) {
   })
 }
 
-export function useFoodLog(date?: string) {
+export function useFoodSearch(query: string, source: FoodSearchSource) {
   return useQuery({
-    queryKey: queryKeys.foodLog(date),
+    queryKey: queryKeys.foodSearch(query, source),
     queryFn: async () => {
-      const { data } = await api.getFoodLog(date)
-      return data
-    },
-  })
-}
-
-export function useFoodSearch(query: string) {
-  return useQuery({
-    queryKey: queryKeys.foodSearch(query),
-    queryFn: async () => {
-      if (!query || query.length < 2) return []
-      const { data } = await api.searchFood(query)
+      const { data } = await api.searchFood(query, source)
       return data
     },
     enabled: query.length >= 2,
@@ -115,19 +103,21 @@ export function useLogFood() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (data: Omit<FoodEntry, 'id' | 'logged_at'>) => {
+    mutationFn: async (data: NewFoodEntry) => {
       const response = await api.logFood(data)
       return response.data
     },
-    onSuccess: () => {
+    // onSettled: a failed response does not guarantee the entry was not saved
+    onSettled: () => {
       // Invalidate nutrition queries to refetch
       queryClient.invalidateQueries({ queryKey: ['dailyNutrition'] })
-      queryClient.invalidateQueries({ queryKey: ['foodLog'] })
+      queryClient.invalidateQueries({ queryKey: ['foodSearch'] })
     },
   })
 }
 
 // Utility hook for today's date
 export function useToday() {
-  return new Date().toISOString().split('T')[0]
+  // Local calendar date; toISOString() would give the UTC date
+  return new Date().toLocaleDateString('en-CA')
 }

@@ -179,14 +179,14 @@ export function Dashboard() {
         />
         <MetricCard
           title="Calories"
-          value={nutrition?.total_calories || 0}
+          value={Math.round(nutrition?.total_calories || 0)}
           subValue={`/ ${target?.calories ?? '--'} cal`}
           icon={Utensils}
           color="text-orange-500"
         />
         <MetricCard
           title="Protein"
-          value={`${nutrition?.total_protein || 0}g`}
+          value={`${Math.round(nutrition?.total_protein_g || 0)}g`}
           subValue={`/ ${target?.protein_g ?? '--'}g`}
           icon={Dumbbell}
           color="text-red-500"
@@ -215,19 +215,19 @@ export function Dashboard() {
           <CardContent className="space-y-3">
             <MacroProgress
               label="Protein"
-              current={nutrition?.total_protein || 0}
+              current={Math.round(nutrition?.total_protein_g || 0)}
               target={target?.protein_g}
               color="bg-red-500"
             />
             <MacroProgress
               label="Carbs"
-              current={nutrition?.total_carbs || 0}
+              current={Math.round(nutrition?.total_carbs_g || 0)}
               target={target?.carbs_g}
               color="bg-yellow-500"
             />
             <MacroProgress
               label="Fat"
-              current={nutrition?.total_fat || 0}
+              current={Math.round(nutrition?.total_fat_g || 0)}
               target={target?.fat_g}
               color="bg-blue-500"
             />
@@ -257,9 +257,11 @@ export function Dashboard() {
             <Button variant="outline" size="sm">
               🥛 Greek Yogurt
             </Button>
-            <Button variant="secondary" size="sm">
-              <Plus className="h-4 w-4 mr-1" />
-              Search Food
+            <Button variant="secondary" size="sm" asChild>
+              <a href="#food">
+                <Plus className="h-4 w-4 mr-1" />
+                Search Food
+              </a>
             </Button>
           </div>
         </CardContent>
