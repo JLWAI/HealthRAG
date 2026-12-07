@@ -1,7 +1,9 @@
+import { useSyncExternalStore } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { Dashboard } from '@/components/Dashboard'
+import { FoodPage } from '@/components/FoodPage'
 import './index.css'
 
 // Create a client
@@ -14,9 +16,16 @@ const queryClient = new QueryClient({
   },
 })
 
+function subscribeToHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
 // App content component that uses auth
 function AppContent() {
   const { isLoading, isAuthenticated, user } = useAuth()
+  const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash)
+  const isFood = hash === '#food'
 
   if (isLoading) {
     return (
@@ -44,6 +53,12 @@ function AppContent() {
               Today
             </a>
             <a
+              href="#food"
+              className="hidden md:inline text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Food
+            </a>
+            <a
               href="#"
               className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
@@ -66,7 +81,7 @@ function AppContent() {
 
       {/* Main Content */}
       <main className="container py-6">
-        <Dashboard />
+        {isFood ? <FoodPage /> : <Dashboard />}
       </main>
 
       {/* Bottom Navigation (Mobile) */}
@@ -74,14 +89,14 @@ function AppContent() {
         <div className="grid grid-cols-4 h-16">
           <a
             href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-primary"
+            className={`flex flex-col items-center justify-center text-xs font-medium ${isFood ? 'text-muted-foreground' : 'text-primary'}`}
           >
             <span className="text-lg mb-1">📊</span>
             Today
           </a>
           <a
-            href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-muted-foreground"
+            href="#food"
+            className={`flex flex-col items-center justify-center text-xs font-medium ${isFood ? 'text-primary' : 'text-muted-foreground'}`}
           >
             <span className="text-lg mb-1">🍽️</span>
             Food

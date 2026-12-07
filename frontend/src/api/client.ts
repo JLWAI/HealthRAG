@@ -84,38 +84,61 @@ export interface WeightTrend {
   seven_day_avg?: number
 }
 
-export interface DailyNutrition {
-  date: string
-  total_calories: number
-  total_protein: number
-  total_fat: number
-  total_carbs: number
-  meal_count: number
-}
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
+export type FoodSearchSource = 'local' | 'usda' | 'off'
 
 export interface FoodItem {
-  id: string
-  name: string
-  brand?: string
+  food_name: string
   serving_size: string
   calories: number
-  protein: number
-  fat: number
-  carbs: number
-  source: 'fdc' | 'off' | 'custom'
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+  source: string
+  external_id: string | null
+}
+
+export interface NewFoodEntry {
+  date: string
+  meal_type: MealType
+  food_name: string
+  serving_size: string
+  serving_quantity: number
+  // Macros are per serving; the backend multiplies by serving_quantity
+  calories: number
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+  source: 'usda_fdc' | 'open_food_facts' | 'manual'
 }
 
 export interface FoodEntry {
-  id?: number
-  food_id: string
+  id: number
+  date: string
+  meal_type: MealType | null
   food_name: string
-  servings: number
-  meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'
+  serving_quantity: number
+  // Macros are totals for the entry
   calories: number
-  protein: number
-  fat: number
-  carbs: number
-  logged_at: string
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+}
+
+export interface DailyNutrition {
+  date: string
+  total_calories: number
+  total_protein_g: number
+  total_carbs_g: number
+  total_fat_g: number
+  entry_count: number
+  entries: FoodEntry[]
+}
+
+const FOOD_SEARCH_PATHS: Record<FoodSearchSource, string> = {
+  local: '/api/nutrition/search',
+  usda: '/api/nutrition/search/usda',
+  off: '/api/nutrition/search/off',
 }
 
 // API Functions
@@ -142,14 +165,12 @@ export const api = {
     apiClient.get<WeightTrend[]>(`/api/weight/trend${days ? `?days=${days}` : ''}`),
 
   // Nutrition
-  searchFood: (query: string) =>
-    apiClient.get<FoodItem[]>(`/api/nutrition/search?q=${encodeURIComponent(query)}`),
-  logFood: (data: Omit<FoodEntry, 'id' | 'logged_at'>) =>
-    apiClient.post<FoodEntry>('/api/nutrition/log', data),
+  searchFood: (query: string, source: FoodSearchSource) =>
+    apiClient.get<FoodItem[]>(FOOD_SEARCH_PATHS[source], { params: { q: query } }),
+  logFood: (data: NewFoodEntry) =>
+    apiClient.post<FoodEntry>('/api/nutrition/foods', data),
   getDailyNutrition: (date?: string) =>
-    apiClient.get<DailyNutrition>(`/api/nutrition/daily${date ? `?date=${date}` : ''}`),
-  getFoodLog: (date?: string) =>
-    apiClient.get<FoodEntry[]>(`/api/nutrition/log${date ? `?date=${date}` : ''}`),
+    apiClient.get<DailyNutrition>('/api/nutrition/daily-totals', { params: { log_date: date } }),
 
   // Workouts (placeholder for Phase C)
   getWorkouts: () => apiClient.get('/api/workouts'),
