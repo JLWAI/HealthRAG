@@ -407,3 +407,14 @@ def test_weight_constraint_migration(tmp_path):
     with pytest.raises(Exception, match="UNIQUE"):
         with engine.begin() as conn:
             conn.execute(text(insert), {"u": "alice"})
+
+
+def test_weight_limit_keeps_newest_entries(env):
+    client = env["client"]
+    days = [f"2026-01-{n:02d}" for n in range(1, 11)]
+    for day in days:
+        log_weight(client, "a", 180, day=day)
+    response = client.get("/api/weight/entries?limit=3", headers=hdr("a"))
+    assert [e["date"] for e in response.json()] == days[-3:]
+    trend = client.get("/api/weight/trend?days=7", headers=hdr("a"))
+    assert [e["date"] for e in trend.json()["entries"]] == days[-7:]

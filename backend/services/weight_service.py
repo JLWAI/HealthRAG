@@ -115,12 +115,11 @@ class WeightService:
         if end_date:
             query = query.filter(WeightEntry.date <= end_date)
 
-        query = query.order_by(WeightEntry.date.asc())
-
         if limit:
-            query = query.limit(limit)
+            # Keep the newest entries, still returned oldest first
+            return query.order_by(WeightEntry.date.desc()).limit(limit).all()[::-1]
 
-        return query.all()
+        return query.order_by(WeightEntry.date.asc()).all()
 
     def get_weight_trend(
         self,
