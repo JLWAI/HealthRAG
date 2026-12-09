@@ -61,8 +61,14 @@ async def lifespan(app: FastAPI):
 
     print(f"🚀 HealthRAG API starting up ({mode})...")
     print(f"📍 Environment: {os.getenv('ENVIRONMENT', 'development')}")
-    db_url = os.getenv('DATABASE_URL', 'Not configured')
-    print(f"🔗 Database: {db_url[:50]}..." if len(db_url) > 50 else f"🔗 Database: {db_url}")
+    db_url = os.getenv('DATABASE_URL', '')
+    try:
+        # Never log the password
+        from sqlalchemy.engine import make_url
+        db_url = make_url(db_url).render_as_string(hide_password=True) if db_url else 'Not configured'
+    except Exception:
+        db_url = 'Configured (unparseable)'
+    print(f"🔗 Database: {db_url}")
     print(f"✅ Loaded: {', '.join(loaded_endpoints) if loaded_endpoints else 'None'}")
     if failed_endpoints:
         print(f"❌ Failed: {', '.join(failed_endpoints)}")
