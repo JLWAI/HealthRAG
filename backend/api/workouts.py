@@ -17,12 +17,69 @@ from models.schemas import (
     WorkoutSessionCreate,
     WorkoutSessionResponse,
     WorkoutSetResponse,
+    ExerciseInfo,
+    LastExerciseSession,
     TokenData
 )
+from exercise_database import ALL_EXERCISES
 from api.auth import get_current_user
 from services.workout_service import get_workout_service, WorkoutService
 
 router = APIRouter()
+
+
+_TIER_ORDER = {"S+": 0, "S": 1, "A": 2, "B": 3, "C": 4}
+
+
+def _exercise_info(ex) -> dict:
+    return {
+        "name": ex.display_name,
+        "tier": ex.tier.value,
+        "muscle_group": ex.primary_muscles[0].value if ex.primary_muscles else "",
+        "equipment": ", ".join(ex.equipment_required),
+    }
+
+
+@router.get("/exercises", response_model=List[ExerciseInfo], tags=["Workouts"])
+async def search_exercises(
+    q: str = Query("", description="Case-insensitive name substring"),
+    limit: int = Query(20, ge=1, le=50),
+    current_user: TokenData = Depends(get_current_user),
+):
+    """Search the exercise catalog: prefix matches first, then by tier."""
+    needle = q.strip().lower()
+    matches = []
+    for ex in ALL_EXERCISES:
+        name = ex.display_name.lower()
+        if needle and needle not in name:
+            continue
+        matches.append((0 if needle and name.startswith(needle) else 1,
+                        _TIER_ORDER.get(ex.tier.value, 9), name, ex))
+    matches.sort(key=lambda m: m[:3])
+    return [_exercise_info(m[3]) for m in matches[:limit]]
+
+
+@router.get("/exercises/last", response_model=LastExerciseSession, tags=["Workouts"])
+async def get_last_exercise_session(
+    name: str = Query(..., min_length=1, description="Exact exercise name"),
+    current_user: TokenData = Depends(get_current_user),
+    workout_service: WorkoutService = Depends(get_workout_service),
+):
+    """Sets from the user's most recent session containing this exercise."""
+    result = workout_service.get_last_exercise_session(current_user.user_id, name)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No history for this exercise")
+    return result
+
+
+def _per_exercise_numbers(sets) -> List[int]:
+    counts: dict = {}
+    nums = []
+    for s in sets:
+        key = s.exercise_name.lower()
+        counts[key] = counts.get(key, 0) + 1
+        nums.append(counts[key])
+    return nums
 
 
 @router.post("/sessions", response_model=WorkoutSessionResponse, status_code=status.HTTP_201_CREATED, tags=["Workouts"])
@@ -78,11 +135,12 @@ async def create_workout_session(
             )
 
         # Convert to response format
+        nums = _per_exercise_numbers(workout.sets)
         sets = [
             WorkoutSetResponse(
                 id=i,
                 session_id=workout_id,
-                set_number=i + 1,
+                set_number=nums[i],
                 exercise_name=s.exercise_name,
                 weight_lbs=s.weight_lbs,
                 reps_completed=s.reps,
@@ -147,11 +205,12 @@ async def get_workout_sessions(
         # Convert to response format
         responses = []
         for workout in workouts:
+            nums = _per_exercise_numbers(workout.sets)
             sets = [
                 WorkoutSetResponse(
                     id=i,
                     session_id=workout.workout_id or 0,
-                    set_number=i + 1,
+                    set_number=nums[i],
                     exercise_name=s.exercise_name,
                     weight_lbs=s.weight_lbs,
                     reps_completed=s.reps,
@@ -208,11 +267,12 @@ async def get_workout_session(
         )
 
     # Convert to response format
+    nums = _per_exercise_numbers(workout.sets)
     sets = [
         WorkoutSetResponse(
             id=i,
             session_id=workout_id,
-            set_number=i + 1,
+            set_number=nums[i],
             exercise_name=s.exercise_name,
             weight_lbs=s.weight_lbs,
             reps_completed=s.reps,

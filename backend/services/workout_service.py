@@ -75,7 +75,7 @@ class WorkoutService:
                 exercise_name=s["exercise_name"],
                 weight_lbs=s["weight_lbs"],
                 reps=s["reps_completed"],
-                rir=s.get("rir", 2),  # Default RIR = 2
+                rir=s["rir"] if s.get("rir") is not None else 2,  # sets.rir is NOT NULL; default RIR = 2
                 notes=s.get("notes")
             )
             for s in sets
@@ -145,6 +145,48 @@ class WorkoutService:
             List of WorkoutLog objects (most recent first)
         """
         return self.logger.get_recent_workouts(limit, storage_owner(user_id))
+
+    def get_last_exercise_session(self, user_id: str, exercise_name: str) -> Optional[dict]:
+        """
+        Sets from the user's most recent session containing an exercise
+        (case-insensitive name match), numbered 1..n within that exercise.
+        """
+        import sqlite3
+
+        conn = sqlite3.connect(self.logger.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            owner = storage_owner(user_id)
+            row = conn.execute(
+                """
+                SELECT w.id, w.date FROM workouts w
+                JOIN sets s ON s.workout_id = w.id
+                WHERE LOWER(s.exercise_name) = LOWER(?) AND w.user_id IS ?
+                ORDER BY w.date DESC, w.id DESC LIMIT 1
+                """,
+                (exercise_name, owner),
+            ).fetchone()
+            if not row:
+                return None
+            rows = conn.execute(
+                """
+                SELECT exercise_name, weight_lbs, reps, rir FROM sets
+                WHERE workout_id = ? AND LOWER(exercise_name) = LOWER(?)
+                ORDER BY set_order, id
+                """,
+                (row["id"], exercise_name),
+            ).fetchall()
+        finally:
+            conn.close()
+        return {
+            "exercise_name": rows[0]["exercise_name"],
+            "date": row["date"],
+            "sets": [
+                {"set_number": i, "weight_lbs": r["weight_lbs"],
+                 "reps_completed": r["reps"], "rir": r["rir"]}
+                for i, r in enumerate(rows, 1)
+            ],
+        }
 
     def delete_workout_session(self, workout_id: int, user_id: str) -> bool:
         """
