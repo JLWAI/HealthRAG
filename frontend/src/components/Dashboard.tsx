@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { WeightChart } from '@/components/WeightChart'
 import { NutritionTargets } from '@/components/NutritionTargets'
 import { useTargets } from '@/hooks/useTargets'
-import { useProfile, useDailyNutrition, useWeightTrend, useLogWeight, useToday } from '@/hooks/useApi'
+import { useProfile, useDailyNutrition, useWeightTrend, useLogWeight, useToday, useWorkoutSessions } from '@/hooks/useApi'
 
 // Metric Card Component
 function MetricCard({
@@ -127,6 +127,8 @@ export function Dashboard() {
   const { data: nutrition } = useDailyNutrition(today)
   const { data: weightTrend } = useWeightTrend(7)
   const { data: targets } = useTargets()
+  const { data: recentWorkouts } = useWorkoutSessions(1)
+  const lastWorkout = recentWorkouts?.[0]
   const target = targets?.effective
 
   // Get latest weight from trend
@@ -277,11 +279,22 @@ export function Dashboard() {
         </CardHeader>
         <CardContent>
           <p className="text-muted-foreground text-sm mb-4">
-            No workout scheduled for today
+            {lastWorkout
+              ? `Last workout: ${lastWorkout.workout_name ? `${lastWorkout.workout_name}, ` : ''}${(() => {
+                  const [y, m, d] = lastWorkout.date.slice(0, 10).split('-').map(Number)
+                  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                })()} — ${lastWorkout.sets.length} sets`
+              : 'No workouts logged yet. Ready when you are.'}
           </p>
-          <Button variant="outline" size="sm">
-            <Plus className="h-4 w-4 mr-1" />
-            Start Workout
+          <Button variant="outline" size="sm" asChild>
+            <a href="#workout">
+              <Plus className="h-4 w-4 mr-1" />
+              Start Workout
+            </a>
           </Button>
         </CardContent>
       </Card>

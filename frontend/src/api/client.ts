@@ -161,6 +161,57 @@ export interface DailyNutrition {
   entries: FoodEntry[]
 }
 
+export interface NewWorkoutSet {
+  set_number: number
+  exercise_name: string
+  weight_lbs: number
+  reps_completed: number
+  rir?: number
+  notes?: string
+}
+
+export interface NewWorkoutSession {
+  date: string
+  workout_name?: string
+  notes?: string
+  sets: NewWorkoutSet[]
+}
+
+export interface WorkoutSet {
+  id: number
+  session_id: number
+  set_number: number
+  exercise_name: string
+  weight_lbs: number
+  reps_completed: number
+  rir: number | null
+  notes: string | null
+  timestamp: string
+}
+
+export interface WorkoutSession {
+  id: number
+  user_id: string
+  date: string
+  workout_name: string | null
+  notes: string | null
+  created_at: string
+  sets: WorkoutSet[]
+}
+
+export interface ExerciseInfo {
+  name: string
+  tier: string
+  muscle_group: string
+  equipment: string
+}
+
+export interface LastExercise {
+  exercise_name: string
+  date: string
+  sets: { set_number: number; weight_lbs: number; reps_completed: number; rir: number | null }[]
+}
+
 const FOOD_SEARCH_PATHS: Record<FoodSearchSource, string> = {
   local: '/api/nutrition/search',
   usda: '/api/nutrition/search/usda',
@@ -198,7 +249,24 @@ export const api = {
   getDailyNutrition: (date?: string) =>
     apiClient.get<DailyNutrition>('/api/nutrition/daily-totals', { params: { log_date: date } }),
 
-  // Workouts (placeholder for Phase C)
-  getWorkouts: () => apiClient.get('/api/workouts'),
-  logWorkout: (data: unknown) => apiClient.post('/api/workouts', data),
+  // Workouts
+  getWorkoutSessions: (limit = 10) =>
+    apiClient.get<WorkoutSession[]>('/api/workouts/sessions', { params: { limit } }),
+  logWorkout: (data: NewWorkoutSession) =>
+    apiClient.post<WorkoutSession>('/api/workouts/sessions', data),
+  deleteWorkoutSession: (id: number) => apiClient.delete(`/api/workouts/sessions/${id}`),
+  searchExercises: (q: string, limit = 20) =>
+    apiClient.get<ExerciseInfo[]>('/api/workouts/exercises', { params: { q, limit } }),
+  // 404 means no history yet (normal): resolve to null instead of throwing
+  getLastExercise: async (name: string): Promise<LastExercise | null> => {
+    try {
+      const { data } = await apiClient.get<LastExercise>('/api/workouts/exercises/last', {
+        params: { name },
+      })
+      return data
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) return null
+      throw err
+    }
+  },
 }
