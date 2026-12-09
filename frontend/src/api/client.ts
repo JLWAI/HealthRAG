@@ -12,21 +12,47 @@ export const apiClient = axios.create({
 
 // Request interceptor to add auth token
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('healthrag_token')
+  const token = localStorage.getItem(TOKEN_KEY)
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
-// Response interceptor for error handling
+// Auth token storage key and unauthorized notification (AuthContext subscribes)
+export const TOKEN_KEY = 'healthrag_token'
+
+type UnauthorizedHandler = (previousToken: string | null) => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler
+}
+
+// Pull a readable message out of an axios/FastAPI error
+export function getErrorMessage(err: unknown, fallback = 'Something went wrong'): string {
+  if (axios.isAxiosError(err)) {
+    const detail = err.response?.data?.detail
+    if (err.response?.status === 503) {
+      return 'Sign-in is not available: the server has authentication turned off or unconfigured.'
+    }
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg)
+    if (!err.response) return 'Cannot reach the server. Check your connection and try again.'
+  }
+  return err instanceof Error ? err.message : fallback
+}
+
+// Response interceptor: on 401 clear the token and tell the auth context (no hard redirect)
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Clear token and redirect to login
-      localStorage.removeItem('healthrag_token')
-      window.location.href = '/login'
+    const url: string = error.config?.url ?? ''
+    const isCredentialCall = url.includes('/api/auth/login') || url.includes('/api/auth/signup')
+    if (error.response?.status === 401 && !isCredentialCall) {
+      const previous = localStorage.getItem(TOKEN_KEY)
+      localStorage.removeItem(TOKEN_KEY)
+      if (previous) unauthorizedHandler?.(previous)
     }
     return Promise.reject(error)
   }
