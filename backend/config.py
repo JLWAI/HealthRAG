@@ -15,10 +15,10 @@ class Settings(BaseSettings):
     All settings are validated and typed using Pydantic.
     """
 
-    # Supabase Configuration
-    supabase_url: str
-    supabase_key: str
-    supabase_service_key: str
+    # Supabase Configuration (empty = not configured; see api/auth.py DEV_MODE)
+    supabase_url: str = ""
+    supabase_key: str = ""
+    supabase_service_key: str = ""
 
     # Database Configuration
     database_url: str

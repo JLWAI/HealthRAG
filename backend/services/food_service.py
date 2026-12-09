@@ -15,6 +15,7 @@ src_path = Path(__file__).parent.parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
 from food_logger import FoodLogger, Food, FoodEntry, DailyNutrition
+from services.ownership import storage_owner
 
 
 class FoodService:
@@ -36,6 +37,7 @@ class FoodService:
 
     def search_foods(
         self,
+        user_id: str,
         query: str,
         limit: int = 20
     ) -> List[Food]:
@@ -43,15 +45,16 @@ class FoodService:
         Search for foods by name or brand.
 
         Args:
+            user_id: User UUID (results include own and shared foods only)
             query: Search query string
             limit: Maximum results to return
 
         Returns:
             List of Food objects matching query
         """
-        return self.logger.search_foods(query, limit)
+        return self.logger.search_foods(query, limit, storage_owner(user_id))
 
-    def get_food(self, food_id: int) -> Optional[Food]:
+    def get_food(self, user_id: str, food_id: int) -> Optional[Food]:
         """
         Get food by ID.
 
@@ -61,10 +64,11 @@ class FoodService:
         Returns:
             Food object or None if not found
         """
-        return self.logger.get_food(food_id)
+        return self.logger.get_food(food_id, storage_owner(user_id))
 
     def add_food(
         self,
+        user_id: str,
         name: str,
         serving_size: str,
         calories: float,
@@ -79,6 +83,7 @@ class FoodService:
         Add a new food to the database.
 
         Args:
+            user_id: User UUID who owns the new food
             name: Food name
             serving_size: Serving size description (e.g., "100g", "1 cup")
             calories: Calories per serving
@@ -105,7 +110,7 @@ class FoodService:
             barcode=barcode
         )
 
-        return self.logger.add_food(food)
+        return self.logger.add_food(food, storage_owner(user_id))
 
     def log_food_entry(
         self,
@@ -130,13 +135,13 @@ class FoodService:
         Returns:
             entry_id (int): Database ID of food entry
         """
-        # TODO: Add user_id to food_entries table
         return self.logger.log_food(
             food_id=food_id,
             servings=servings,
             log_date=log_date,
             meal_type=meal_type,
-            notes=notes
+            notes=notes,
+            user_id=storage_owner(user_id)
         )
 
     def get_daily_nutrition(
@@ -154,8 +159,7 @@ class FoodService:
         Returns:
             DailyNutrition object with totals and meal breakdown
         """
-        # TODO: Add user_id filtering
-        return self.logger.get_daily_nutrition(log_date)
+        return self.logger.get_daily_nutrition(log_date, storage_owner(user_id))
 
     def get_food_entries_by_date(
         self,
@@ -198,8 +202,7 @@ class FoodService:
         Returns:
             Dictionary with average calories and macros
         """
-        # TODO: Add user_id filtering
-        return self.logger.get_weekly_average(end_date, days)
+        return self.logger.get_weekly_average(end_date, days, storage_owner(user_id))
 
     def copy_yesterday_meals(self, user_id: str) -> int:
         """

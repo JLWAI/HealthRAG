@@ -4,7 +4,9 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { WeightChart } from '@/components/WeightChart'
-import { useProfile, useDailyNutrition, useWeightTrend, useLogWeight, useToday } from '@/hooks/useApi'
+import { NutritionTargets } from '@/components/NutritionTargets'
+import { useTargets } from '@/hooks/useTargets'
+import { useProfile, useDailyNutrition, useWeightTrend, useLogWeight, useToday, useWorkoutSessions } from '@/hooks/useApi'
 
 // Metric Card Component
 function MetricCard({
@@ -95,17 +97,17 @@ function MacroProgress({
 }: {
   label: string
   current: number
-  target: number
+  target?: number
   color: string
 }) {
-  const percentage = Math.min((current / target) * 100, 100)
+  const percentage = target ? Math.min((current / target) * 100, 100) : 0
 
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-sm">
         <span>{label}</span>
         <span>
-          {current}g / {target}g
+          {current}g / {target ?? '--'}g
         </span>
       </div>
       <div className="h-2 rounded-full bg-muted">
@@ -124,6 +126,10 @@ export function Dashboard() {
   const { data: profile, isLoading: profileLoading } = useProfile()
   const { data: nutrition } = useDailyNutrition(today)
   const { data: weightTrend } = useWeightTrend(7)
+  const { data: targets } = useTargets()
+  const { data: recentWorkouts } = useWorkoutSessions(1)
+  const lastWorkout = recentWorkouts?.[0]
+  const target = targets?.effective
 
   // Get latest weight from trend
   const latestWeight = weightTrend?.[weightTrend.length - 1]
@@ -162,6 +168,8 @@ export function Dashboard() {
         )}
       </div>
 
+      <NutritionTargets />
+
       {/* Key Metrics */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <MetricCard
@@ -173,15 +181,15 @@ export function Dashboard() {
         />
         <MetricCard
           title="Calories"
-          value={nutrition?.total_calories || 0}
-          subValue={`/ ${profile?.target_calories || 2000} cal`}
+          value={Math.round(nutrition?.total_calories || 0)}
+          subValue={`/ ${target?.calories ?? '--'} cal`}
           icon={Utensils}
           color="text-orange-500"
         />
         <MetricCard
           title="Protein"
-          value={`${nutrition?.total_protein || 0}g`}
-          subValue={`/ ${profile?.target_protein || 150}g`}
+          value={`${Math.round(nutrition?.total_protein_g || 0)}g`}
+          subValue={`/ ${target?.protein_g ?? '--'}g`}
           icon={Dumbbell}
           color="text-red-500"
         />
@@ -209,20 +217,20 @@ export function Dashboard() {
           <CardContent className="space-y-3">
             <MacroProgress
               label="Protein"
-              current={nutrition?.total_protein || 0}
-              target={profile?.target_protein || 150}
+              current={Math.round(nutrition?.total_protein_g || 0)}
+              target={target?.protein_g}
               color="bg-red-500"
             />
             <MacroProgress
               label="Carbs"
-              current={nutrition?.total_carbs || 0}
-              target={profile?.target_carbs || 200}
+              current={Math.round(nutrition?.total_carbs_g || 0)}
+              target={target?.carbs_g}
               color="bg-yellow-500"
             />
             <MacroProgress
               label="Fat"
-              current={nutrition?.total_fat || 0}
-              target={profile?.target_fat || 70}
+              current={Math.round(nutrition?.total_fat_g || 0)}
+              target={target?.fat_g}
               color="bg-blue-500"
             />
           </CardContent>
@@ -251,9 +259,11 @@ export function Dashboard() {
             <Button variant="outline" size="sm">
               🥛 Greek Yogurt
             </Button>
-            <Button variant="secondary" size="sm">
-              <Plus className="h-4 w-4 mr-1" />
-              Search Food
+            <Button variant="secondary" size="sm" asChild>
+              <a href="#food">
+                <Plus className="h-4 w-4 mr-1" />
+                Search Food
+              </a>
             </Button>
           </div>
         </CardContent>
@@ -269,11 +279,22 @@ export function Dashboard() {
         </CardHeader>
         <CardContent>
           <p className="text-muted-foreground text-sm mb-4">
-            No workout scheduled for today
+            {lastWorkout
+              ? `Last workout: ${lastWorkout.workout_name ? `${lastWorkout.workout_name}, ` : ''}${(() => {
+                  const [y, m, d] = lastWorkout.date.slice(0, 10).split('-').map(Number)
+                  return new Date(y, m - 1, d).toLocaleDateString('en-US', {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                  })
+                })()} — ${lastWorkout.sets.length} sets`
+              : 'No workouts logged yet. Ready when you are.'}
           </p>
-          <Button variant="outline" size="sm">
-            <Plus className="h-4 w-4 mr-1" />
-            Start Workout
+          <Button variant="outline" size="sm" asChild>
+            <a href="#workout">
+              <Plus className="h-4 w-4 mr-1" />
+              Start Workout
+            </a>
           </Button>
         </CardContent>
       </Card>

@@ -5,7 +5,7 @@ Defines database connection, session management, and base models
 for all HealthRAG entities (workouts, food, weight, profile).
 """
 
-from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey
+from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, Boolean, ForeignKey, UniqueConstraint, inspect, text
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
 from datetime import datetime
@@ -129,10 +129,11 @@ class WorkoutSet(Base):
 
 class WeightEntry(Base):
     __tablename__ = "weight_entries"
+    __table_args__ = (UniqueConstraint("user_id", "date", name="uq_weight_entries_user_date"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(String, ForeignKey("user_profiles.id"), nullable=False)
-    date = Column(String, unique=True, nullable=False)  # ISO format YYYY-MM-DD
+    date = Column(String, nullable=False)  # ISO format YYYY-MM-DD, unique per user
     weight_lbs = Column(Float, nullable=False)
     trend_weight_lbs = Column(Float, nullable=True)  # EWMA calculated
     notes = Column(Text, nullable=True)
@@ -206,10 +207,70 @@ class BodyMeasurement(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
+def migrate_weight_unique_per_user(bind):
+    """
+    Replace the global UNIQUE(date) on weight_entries with UNIQUE(user_id, date).
+
+    Idempotent and transactional; keeps every row and id. The new constraint is
+    looser than the old one, so existing rows cannot violate it.
+
+    Returns:
+        True if the table was changed
+    """
+    table = WeightEntry.__table__
+    inspector = inspect(bind)
+    if not inspector.has_table(table.name):
+        return False
+
+    constraints = [c["name"] for c in inspector.get_unique_constraints(table.name)
+                   if c["column_names"] == ["date"]]
+    indexes = [i["name"] for i in inspector.get_indexes(table.name)
+               if i["unique"] and i["column_names"] == ["date"] and not i.get("duplicates_constraint")]
+    if not constraints and not indexes:
+        return False
+
+    if bind.dialect.name != "sqlite":
+        with bind.begin() as conn:
+            for name in constraints:
+                conn.execute(text(f'ALTER TABLE weight_entries DROP CONSTRAINT "{name}"'))
+            for name in indexes:
+                conn.execute(text(f'DROP INDEX "{name}"'))
+            conn.execute(text("ALTER TABLE weight_entries ADD CONSTRAINT "
+                              "uq_weight_entries_user_date UNIQUE (user_id, date)"))
+        return True
+
+    # SQLite cannot drop a constraint, so rebuild the table
+    old_columns = [c["name"] for c in inspector.get_columns(table.name)]
+    unknown = set(old_columns) - set(table.columns.keys())
+    if unknown:
+        raise RuntimeError(f"weight_entries has unexpected columns {unknown}; migrate manually")
+    columns = ", ".join(old_columns)
+
+    with bind.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        try:
+            names = conn.exec_driver_sql(
+                "SELECT name FROM sqlite_master WHERE type = 'index' "
+                "AND tbl_name = 'weight_entries' AND sql IS NOT NULL").scalars().all()
+            for name in names:
+                conn.exec_driver_sql(f'DROP INDEX "{name}"')
+            conn.exec_driver_sql("ALTER TABLE weight_entries RENAME TO weight_entries_old")
+            table.create(conn)
+            conn.exec_driver_sql(
+                f"INSERT INTO weight_entries ({columns}) SELECT {columns} FROM weight_entries_old")
+            conn.exec_driver_sql("DROP TABLE weight_entries_old")
+            conn.exec_driver_sql("COMMIT")
+        except Exception:
+            conn.exec_driver_sql("ROLLBACK")
+            raise
+    return True
+
+
 # Create all tables
 def init_db():
-    """Create all database tables"""
+    """Create all database tables and apply pending migrations"""
     Base.metadata.create_all(bind=engine)
+    migrate_weight_unique_per_user(engine)
 
 
 if __name__ == "__main__":

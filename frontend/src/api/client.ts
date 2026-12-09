@@ -12,21 +12,47 @@ export const apiClient = axios.create({
 
 // Request interceptor to add auth token
 apiClient.interceptors.request.use((config) => {
-  const token = localStorage.getItem('healthrag_token')
+  const token = localStorage.getItem(TOKEN_KEY)
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
   return config
 })
 
-// Response interceptor for error handling
+// Auth token storage key and unauthorized notification (AuthContext subscribes)
+export const TOKEN_KEY = 'healthrag_token'
+
+type UnauthorizedHandler = (previousToken: string | null) => void
+let unauthorizedHandler: UnauthorizedHandler | null = null
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
+  unauthorizedHandler = handler
+}
+
+// Pull a readable message out of an axios/FastAPI error
+export function getErrorMessage(err: unknown, fallback = 'Something went wrong'): string {
+  if (axios.isAxiosError(err)) {
+    const detail = err.response?.data?.detail
+    if (err.response?.status === 503) {
+      return 'Sign-in is not available: the server has authentication turned off or unconfigured.'
+    }
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail) && detail[0]?.msg) return String(detail[0].msg)
+    if (!err.response) return 'Cannot reach the server. Check your connection and try again.'
+  }
+  return err instanceof Error ? err.message : fallback
+}
+
+// Response interceptor: on 401 clear the token and tell the auth context (no hard redirect)
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      // Clear token and redirect to login
-      localStorage.removeItem('healthrag_token')
-      window.location.href = '/login'
+    const url: string = error.config?.url ?? ''
+    const isCredentialCall = url.includes('/api/auth/login') || url.includes('/api/auth/signup')
+    if (error.response?.status === 401 && !isCredentialCall) {
+      const previous = localStorage.getItem(TOKEN_KEY)
+      localStorage.removeItem(TOKEN_KEY)
+      if (previous) unauthorizedHandler?.(previous)
     }
     return Promise.reject(error)
   }
@@ -56,18 +82,18 @@ export interface TokenData {
 // API Types (matching FastAPI schemas)
 export interface UserProfile {
   id: string
-  name: string
-  age: number
-  sex: 'male' | 'female'
-  height_inches: number
-  weight_lbs: number
-  activity_level: string
-  goal: string
-  phase: string
-  target_calories: number
-  target_protein: number
-  target_fat: number
-  target_carbs: number
+  name: string | null
+  age: number | null
+  sex: 'male' | 'female' | null
+  height_inches: number | null
+  current_weight_lbs: number | null
+  target_weight_lbs: number | null
+  goal_type: 'cut' | 'bulk' | 'recomp' | 'maintain' | null
+  tdee: number | null
+  target_calories: number | null
+  target_protein_g: number | null
+  target_carbs_g: number | null
+  target_fat_g: number | null
 }
 
 export interface WeightEntry {
@@ -84,38 +110,112 @@ export interface WeightTrend {
   seven_day_avg?: number
 }
 
-export interface DailyNutrition {
-  date: string
-  total_calories: number
-  total_protein: number
-  total_fat: number
-  total_carbs: number
-  meal_count: number
-}
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
+export type FoodSearchSource = 'local' | 'usda' | 'off'
 
 export interface FoodItem {
-  id: string
-  name: string
-  brand?: string
+  food_name: string
   serving_size: string
   calories: number
-  protein: number
-  fat: number
-  carbs: number
-  source: 'fdc' | 'off' | 'custom'
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+  source: string
+  external_id: string | null
+}
+
+export interface NewFoodEntry {
+  date: string
+  meal_type: MealType
+  food_name: string
+  serving_size: string
+  serving_quantity: number
+  // Macros are per serving; the backend multiplies by serving_quantity
+  calories: number
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+  source: 'usda_fdc' | 'open_food_facts' | 'manual'
 }
 
 export interface FoodEntry {
-  id?: number
-  food_id: string
+  id: number
+  date: string
+  meal_type: MealType | null
   food_name: string
-  servings: number
-  meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'
+  serving_quantity: number
+  // Macros are totals for the entry
   calories: number
-  protein: number
-  fat: number
-  carbs: number
-  logged_at: string
+  protein_g: number
+  carbs_g: number
+  fat_g: number
+}
+
+export interface DailyNutrition {
+  date: string
+  total_calories: number
+  total_protein_g: number
+  total_carbs_g: number
+  total_fat_g: number
+  entry_count: number
+  entries: FoodEntry[]
+}
+
+export interface NewWorkoutSet {
+  set_number: number
+  exercise_name: string
+  weight_lbs: number
+  reps_completed: number
+  rir?: number
+  notes?: string
+}
+
+export interface NewWorkoutSession {
+  date: string
+  workout_name?: string
+  notes?: string
+  sets: NewWorkoutSet[]
+}
+
+export interface WorkoutSet {
+  id: number
+  session_id: number
+  set_number: number
+  exercise_name: string
+  weight_lbs: number
+  reps_completed: number
+  rir: number | null
+  notes: string | null
+  timestamp: string
+}
+
+export interface WorkoutSession {
+  id: number
+  user_id: string
+  date: string
+  workout_name: string | null
+  notes: string | null
+  created_at: string
+  sets: WorkoutSet[]
+}
+
+export interface ExerciseInfo {
+  name: string
+  tier: string
+  muscle_group: string
+  equipment: string
+}
+
+export interface LastExercise {
+  exercise_name: string
+  date: string
+  sets: { set_number: number; weight_lbs: number; reps_completed: number; rir: number | null }[]
+}
+
+const FOOD_SEARCH_PATHS: Record<FoodSearchSource, string> = {
+  local: '/api/nutrition/search',
+  usda: '/api/nutrition/search/usda',
+  off: '/api/nutrition/search/off',
 }
 
 // API Functions
@@ -142,16 +242,31 @@ export const api = {
     apiClient.get<WeightTrend[]>(`/api/weight/trend${days ? `?days=${days}` : ''}`),
 
   // Nutrition
-  searchFood: (query: string) =>
-    apiClient.get<FoodItem[]>(`/api/nutrition/search?q=${encodeURIComponent(query)}`),
-  logFood: (data: Omit<FoodEntry, 'id' | 'logged_at'>) =>
-    apiClient.post<FoodEntry>('/api/nutrition/log', data),
+  searchFood: (query: string, source: FoodSearchSource) =>
+    apiClient.get<FoodItem[]>(FOOD_SEARCH_PATHS[source], { params: { q: query } }),
+  logFood: (data: NewFoodEntry) =>
+    apiClient.post<FoodEntry>('/api/nutrition/foods', data),
   getDailyNutrition: (date?: string) =>
-    apiClient.get<DailyNutrition>(`/api/nutrition/daily${date ? `?date=${date}` : ''}`),
-  getFoodLog: (date?: string) =>
-    apiClient.get<FoodEntry[]>(`/api/nutrition/log${date ? `?date=${date}` : ''}`),
+    apiClient.get<DailyNutrition>('/api/nutrition/daily-totals', { params: { log_date: date } }),
 
-  // Workouts (placeholder for Phase C)
-  getWorkouts: () => apiClient.get('/api/workouts'),
-  logWorkout: (data: unknown) => apiClient.post('/api/workouts', data),
+  // Workouts
+  getWorkoutSessions: (limit = 10) =>
+    apiClient.get<WorkoutSession[]>('/api/workouts/sessions', { params: { limit } }),
+  logWorkout: (data: NewWorkoutSession) =>
+    apiClient.post<WorkoutSession>('/api/workouts/sessions', data),
+  deleteWorkoutSession: (id: number) => apiClient.delete(`/api/workouts/sessions/${id}`),
+  searchExercises: (q: string, limit = 20) =>
+    apiClient.get<ExerciseInfo[]>('/api/workouts/exercises', { params: { q, limit } }),
+  // 404 means no history yet (normal): resolve to null instead of throwing
+  getLastExercise: async (name: string): Promise<LastExercise | null> => {
+    try {
+      const { data } = await apiClient.get<LastExercise>('/api/workouts/exercises/last', {
+        params: { name },
+      })
+      return data
+    } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 404) return null
+      throw err
+    }
+  },
 }

@@ -6,6 +6,9 @@ CRUD operations for user profile management:
 - POST /api/profile - Create new profile
 - PUT /api/profile - Update profile
 - DELETE /api/profile - Delete profile
+- GET /api/profile/targets - Calculated and effective nutrition targets
+- PUT /api/profile/targets - Set manual targets
+- DELETE /api/profile/targets - Revert to calculated targets
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -16,13 +19,16 @@ from models.schemas import (
     UserProfileCreate,
     UserProfileUpdate,
     UserProfileResponse,
-    TokenData
+    TokenData,
+    MacroTargets,
+    TargetsResponse
 )
 from api.auth import get_current_user
-from services.calculations import (
-    calculate_tdee,
-    calculate_macros,
-    calculate_bmr
+from models.macro_settings import MacroSettings, ensure_table
+from services.targets_service import (
+    apply_targets,
+    get_settings,
+    set_custom_targets
 )
 
 router = APIRouter()
@@ -80,50 +86,16 @@ async def create_profile(
         )
 
     # Create new profile
+    settings = get_settings(db, current_user.user_id)
     profile = UserProfile(
         id=current_user.user_id,
         email=current_user.email,
-        **request.dict(exclude={"email"})
+        **request.dict(exclude={"email", "activity_level"})
     )
+    if request.activity_level:
+        settings.activity_level = request.activity_level
 
-    # Calculate TDEE and macros if sufficient data provided
-    if all([profile.age, profile.sex, profile.height_inches, profile.current_weight_lbs]):
-        try:
-            # Calculate BMR and TDEE
-            profile.bmr = calculate_bmr(
-                weight_lbs=profile.current_weight_lbs,
-                height_inches=profile.height_inches,
-                age=profile.age,
-                sex=profile.sex
-            )
-
-            profile.tdee = calculate_tdee(
-                bmr=profile.bmr,
-                activity_level="sedentary"  # Default, can be updated later
-            )
-
-            # Calculate target calories based on goal
-            if profile.goal_type == "cut":
-                profile.target_calories = int(profile.tdee - 500)  # -500 cal deficit
-            elif profile.goal_type == "bulk":
-                profile.target_calories = int(profile.tdee + 300)  # +300 cal surplus
-            else:  # recomp or maintain
-                profile.target_calories = int(profile.tdee)
-
-            # Calculate macros
-            macros = calculate_macros(
-                target_calories=profile.target_calories,
-                weight_lbs=profile.current_weight_lbs,
-                goal_type=profile.goal_type or "maintain"
-            )
-
-            profile.target_protein_g = macros["protein_g"]
-            profile.target_carbs_g = macros["carbs_g"]
-            profile.target_fat_g = macros["fat_g"]
-
-        except Exception as e:
-            # If calculation fails, still create profile without calculated fields
-            print(f"Warning: Failed to calculate TDEE/macros: {e}")
+    apply_targets(profile, settings)
 
     db.add(profile)
     db.commit()
@@ -158,46 +130,17 @@ async def update_profile(
             detail="Profile not found. Please create a profile first."
         )
 
-    # Update profile fields (only non-None values)
+    # Update profile fields (only those sent)
     update_data = request.dict(exclude_unset=True)
+    activity_level = update_data.pop("activity_level", None)
     for field, value in update_data.items():
         setattr(profile, field, value)
 
-    # Recalculate TDEE and macros if relevant fields changed
-    if any(k in update_data for k in ["age", "sex", "height_inches", "current_weight_lbs", "goal_type"]):
-        if all([profile.age, profile.sex, profile.height_inches, profile.current_weight_lbs]):
-            try:
-                profile.bmr = calculate_bmr(
-                    weight_lbs=profile.current_weight_lbs,
-                    height_inches=profile.height_inches,
-                    age=profile.age,
-                    sex=profile.sex
-                )
-
-                profile.tdee = calculate_tdee(
-                    bmr=profile.bmr,
-                    activity_level="sedentary"
-                )
-
-                if profile.goal_type == "cut":
-                    profile.target_calories = int(profile.tdee - 500)
-                elif profile.goal_type == "bulk":
-                    profile.target_calories = int(profile.tdee + 300)
-                else:
-                    profile.target_calories = int(profile.tdee)
-
-                macros = calculate_macros(
-                    target_calories=profile.target_calories,
-                    weight_lbs=profile.current_weight_lbs,
-                    goal_type=profile.goal_type or "maintain"
-                )
-
-                profile.target_protein_g = macros["protein_g"]
-                profile.target_carbs_g = macros["carbs_g"]
-                profile.target_fat_g = macros["fat_g"]
-
-            except Exception as e:
-                print(f"Warning: Failed to recalculate TDEE/macros: {e}")
+    # Recalculate; manual targets, if set, are preserved
+    settings = get_settings(db, current_user.user_id)
+    if activity_level:
+        settings.activity_level = activity_level
+    apply_targets(profile, settings)
 
     db.commit()
     db.refresh(profile)
@@ -226,7 +169,60 @@ async def delete_profile(
             detail="Profile not found."
         )
 
+    ensure_table(db.get_bind())
+    db.query(MacroSettings).filter(MacroSettings.user_id == current_user.user_id).delete()
     db.delete(profile)
     db.commit()
 
     return None
+
+
+def _find_profile(db: Session, user_id: str) -> UserProfile:
+    profile = db.query(UserProfile).filter(UserProfile.id == user_id).first()
+    if profile is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Profile not found. Please create a profile first."
+        )
+    return profile
+
+
+def _save_custom_targets(db: Session, user_id: str, targets: dict = None) -> dict:
+    """Store (or clear) manual targets and return the targets summary."""
+    profile = _find_profile(db, user_id)
+    settings = get_settings(db, user_id)
+    set_custom_targets(settings, targets)
+    summary = apply_targets(profile, settings)
+    db.commit()
+    return summary
+
+
+@router.get("/targets", response_model=TargetsResponse, tags=["Profile"])
+async def get_targets(
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Get calculated and effective nutrition targets."""
+    profile = _find_profile(db, current_user.user_id)
+    summary = apply_targets(profile, get_settings(db, current_user.user_id))
+    db.rollback()  # Reads don't modify anything
+    return summary
+
+
+@router.put("/targets", response_model=TargetsResponse, tags=["Profile"])
+async def set_targets(
+    request: MacroTargets,
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Manually override nutrition targets."""
+    return _save_custom_targets(db, current_user.user_id, request.dict())
+
+
+@router.delete("/targets", response_model=TargetsResponse, tags=["Profile"])
+async def reset_targets(
+    current_user: TokenData = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Remove manual targets and go back to calculated ones."""
+    return _save_custom_targets(db, current_user.user_id)

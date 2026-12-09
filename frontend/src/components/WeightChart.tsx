@@ -78,7 +78,7 @@ export function WeightChart({ days = 30 }: WeightChartProps) {
   const maxWeight = allWeights.length > 0 ? Math.ceil(Math.max(...allWeights) + 2) : 300
 
   // Goal weight from profile (if set)
-  const goalWeight = profile?.weight_lbs // This should be target weight, using current as placeholder
+  const goalWeight = profile?.target_weight_lbs
 
   return (
     <Card>

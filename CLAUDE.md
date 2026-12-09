@@ -15,12 +15,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **HealthRAG** is a FREE, local AI-powered health and fitness advisor using Retrieval-Augmented Generation (RAG). **Phase 4 COMPLETE** - Ready for Phase 5 polish and mobile app development. This is a solo developer project, part-time (10-20 hrs/week).
 
-**Current Status** (as of January 2026):
+**Current Status** (as of December 2026):
 - Branch: `main`
-- Development Phase: Phase 4 ✅ COMPLETE
-- Codebase: 25 source files, 12,645 LOC
-- Phases Complete: Phase 2 ✅ Phase 3 ✅ Phase 4 ✅
-- Phase 4 Progress: ✅ **100% COMPLETE** (nutrition tracking, adaptive TDEE, weight tracking, body measurements all done)
+- Phases 2, 3 and 4 are documented as complete (Streamlit app in `src/`)
+- FastAPI backend in `backend/` (auth, profile, weight, nutrition, workouts, sync)
+- React PWA in `frontend/`: weight tracking, food search and logging, daily totals, TDEE and macro targets. Workout, Progress and Settings are not wired up
+- Known gaps: sync endpoints mostly fail; food entries cannot be edited or deleted
 
 ## Core Design Philosophy: Daily AI Coach
 
@@ -630,7 +630,6 @@ User asks: "How much protein do I need?"
 
 ### Git Workflow
 - **MANDATORY**: Always create feature branches (see parent CLAUDE.md for branch enforcement rules)
-- **Current Branch**: `feat/phase4-tracking-ui`
 - **Main Branch**: `main` (protected)
 - **Recent Branches**: `feat/phase3-program-generation` (merged), `feat/phase2-user-profile-system` (merged)
 
@@ -692,60 +691,3 @@ When proposing features:
 7. **Barcode Scanning**: Requires `pyzbar` + ZBar library (macOS: `brew install zbar`)
 8. **Database Transactions**: Always use BEGIN/COMMIT for food_logger.py modifications (see src/food_logger.py:644)
 9. **Equipment Constants**: Use `USERS_HOME_GYM` not `JASONS_HOME_GYM` (recent refactoring in exercise_alternatives.py)
-
-## Phase 4 Implementation Priority
-
-**CRITICAL NEXT STEP**: Implement Adaptive TDEE Algorithm
-
-**Why This Matters**:
-- This is the **core MacroFactor value proposition** ($11.99/month = $144/year savings)
-- All other Phase 4 features are complete (nutrition tracking, workout logging, food APIs)
-- This is the missing piece to make HealthRAG a complete nutrition coaching system
-
-**Requirements** (see PHASE4_PLAN.md for details):
-1. **EWMA Trend Weight Calculation** (Week 11, Day 1-3):
-   - Alpha = 0.3 (MacroFactor-style smoothing)
-   - Daily weight logging UI
-   - 7-day moving average
-   - Weight trend graph (Plotly: daily scatter + smoothed line)
-
-2. **Back-Calculation TDEE** (Week 11, Day 4-7):
-   - Formula: `TDEE = Avg_Calories + (Weight_Change × 3500 / Days)`
-   - Rolling 14-day window
-   - TDEE trend graph
-   - Validate against known examples
-
-3. **Weekly Macro Adjustments** (Week 12, Day 1-4):
-   - Adherence-neutral adjustment logic
-   - Compare actual vs. goal rate of change
-   - Adjustment thresholds: ±20% no change, ±50% = ±150 cal, otherwise ±100 cal
-   - Weekly check-in UI with coaching explanations
-
-**Test with All Personas**:
-- Beginner Ben (cutting: 210 → 185 lbs, 1 lb/week)
-- Intermediate Ian (bulking: 185 → 200 lbs, 0.75 lb/week)
-- Cutting Claire (cutting: 145 → 135 lbs, 0.625 lb/week)
-- Recomp Ryan (maintaining ~165 lbs)
-- Minimal Megan (maintaining ~128 lbs)
-
-**Success Criteria**:
-- TDEE calculation matches MacroFactor within ±50 cal
-- Weekly adjustments are accurate and helpful
-- All 5 personas pass validation tests
-- Coaching explanations are clear and actionable
-
-## Current Working Directory Status
-
-**Uncommitted Changes** (as of last check):
-- `.DS_Store` - macOS system file (ignore)
-- `src/exercise_alternatives.py` - Minor refactoring: JASONS_HOME_GYM → USERS_HOME_GYM
-- `src/food_logger.py` - Transaction safety improvements (BEGIN TRANSACTION, rollback on error)
-- `src/main.py` - Error handling improvements for export (try/finally for temp file cleanup)
-- `src/profile.py` - (changes need review)
-- `src/rag_system.py` - (changes need review)
-
-**Before Starting New Work**:
-1. Review uncommitted changes with `git diff`
-2. Decide whether to commit or discard
-3. Consider creating a commit for transaction safety improvements (food_logger.py)
-4. Create new feature branch for Adaptive TDEE work

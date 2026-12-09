@@ -1,7 +1,12 @@
+import { useSyncExternalStore } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { Dashboard } from '@/components/Dashboard'
+import { FoodPage } from '@/components/FoodPage'
+import { WorkoutPage } from '@/components/WorkoutPage'
+import { LoginPage } from '@/components/LoginPage'
+import { Button } from '@/components/ui/button'
 import './index.css'
 
 // Create a client
@@ -14,9 +19,20 @@ const queryClient = new QueryClient({
   },
 })
 
+function subscribeToHash(onChange: () => void) {
+  window.addEventListener('hashchange', onChange)
+  return () => window.removeEventListener('hashchange', onChange)
+}
+
 // App content component that uses auth
 function AppContent() {
-  const { isLoading, isAuthenticated, user } = useAuth()
+  const { isLoading, isAuthenticated, user, logout, isDevMode } = useAuth()
+  const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash)
+  const isFood = hash === '#food'
+  const isWorkout = hash === '#workout'
+  const isToday = !isFood && !isWorkout
+  const navLink = (active: boolean) =>
+    `text-sm font-medium transition-colors ${active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`
 
   if (isLoading) {
     return (
@@ -24,6 +40,10 @@ function AppContent() {
         <div className="animate-pulse text-muted-foreground">Loading...</div>
       </div>
     )
+  }
+
+  if (!isAuthenticated) {
+    return <LoginPage />
   }
 
   return (
@@ -37,28 +57,24 @@ function AppContent() {
           </div>
           <div className="flex-1" />
           <nav className="flex items-center gap-2">
-            <a
-              href="#"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-            >
+            <a href="#" className={navLink(isToday)}>
               Today
             </a>
-            <a
-              href="#"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Progress
+            <a href="#food" className={`hidden md:inline ${navLink(isFood)}`}>
+              Food
             </a>
-            <a
-              href="#"
-              className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Settings
+            <a href="#workout" className={`hidden md:inline ${navLink(isWorkout)}`}>
+              Workout
             </a>
-            {isAuthenticated && user && (
-              <span className="text-xs text-muted-foreground ml-2">
+            {user && (
+              <span className="hidden sm:inline text-xs text-muted-foreground ml-2">
                 {user.email}
               </span>
+            )}
+            {!isDevMode && (
+              <Button variant="ghost" size="sm" onClick={() => void logout()}>
+                Sign out
+              </Button>
             )}
           </nav>
         </div>
@@ -66,39 +82,32 @@ function AppContent() {
 
       {/* Main Content */}
       <main className="container py-6">
-        <Dashboard />
+        {isFood ? <FoodPage /> : isWorkout ? <WorkoutPage /> : <Dashboard />}
       </main>
 
       {/* Bottom Navigation (Mobile) */}
       <nav className="fixed bottom-0 left-0 right-0 z-50 border-t bg-background md:hidden">
-        <div className="grid grid-cols-4 h-16">
+        <div className="grid grid-cols-3 h-16">
           <a
             href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-primary"
+            className={`flex flex-col items-center justify-center text-xs font-medium ${isToday ? 'text-primary' : 'text-muted-foreground'}`}
           >
             <span className="text-lg mb-1">📊</span>
             Today
           </a>
           <a
-            href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-muted-foreground"
+            href="#food"
+            className={`flex flex-col items-center justify-center text-xs font-medium ${isFood ? 'text-primary' : 'text-muted-foreground'}`}
           >
             <span className="text-lg mb-1">🍽️</span>
             Food
           </a>
           <a
-            href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-muted-foreground"
+            href="#workout"
+            className={`flex flex-col items-center justify-center text-xs font-medium ${isWorkout ? 'text-primary' : 'text-muted-foreground'}`}
           >
             <span className="text-lg mb-1">🏋️</span>
             Workout
-          </a>
-          <a
-            href="#"
-            className="flex flex-col items-center justify-center text-xs font-medium text-muted-foreground"
-          >
-            <span className="text-lg mb-1">📈</span>
-            Progress
           </a>
         </div>
       </nav>

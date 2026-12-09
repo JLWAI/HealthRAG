@@ -55,6 +55,10 @@ class WorkoutLogger:
     - Track workout feedback (pump, soreness, difficulty)
     - Compare prescribed vs actual performance
     - Calculate strength progress over time
+
+    Ownership: every method takes an optional user_id. None means the local
+    owner (the Streamlit app and rows created before user scoping), stored as
+    NULL. Sets belong to the owner of their parent workout.
     """
 
     def __init__(self, db_path: str = "data/workouts.db"):
@@ -100,7 +104,16 @@ class WorkoutLogger:
             )
         """)
 
+        # Add ownership to databases created before user scoping (additive:
+        # existing rows keep user_id NULL, i.e. the local owner)
+        conn.commit()
+        cursor.execute("BEGIN IMMEDIATE")
+        if "user_id" not in {row[1] for row in cursor.execute("PRAGMA table_info(workouts)")}:
+            cursor.execute("ALTER TABLE workouts ADD COLUMN user_id TEXT")
+        conn.commit()
+
         # Create indexes
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_workouts_user_date ON workouts(user_id, date)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_workouts_date ON workouts(date)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sets_workout_id ON sets(workout_id)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sets_exercise_name ON sets(exercise_name)")
@@ -108,7 +121,7 @@ class WorkoutLogger:
         conn.commit()
         conn.close()
 
-    def log_workout(self, workout: WorkoutLog) -> int:
+    def log_workout(self, workout: WorkoutLog, user_id: Optional[str] = None) -> int:
         """
         Log a complete workout session.
 
@@ -127,8 +140,8 @@ class WorkoutLogger:
                 INSERT INTO workouts (
                     date, workout_name, duration_minutes,
                     overall_pump, overall_soreness, overall_difficulty,
-                    notes, completed
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    notes, completed, user_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 workout.date,
                 workout.workout_name,
@@ -137,7 +150,8 @@ class WorkoutLogger:
                 workout.overall_soreness,
                 workout.overall_difficulty,
                 workout.notes,
-                workout.completed
+                workout.completed,
+                user_id
             ))
 
             workout_id = cursor.lastrowid
@@ -167,14 +181,14 @@ class WorkoutLogger:
         finally:
             conn.close()
 
-    def get_workout(self, workout_id: int) -> Optional[WorkoutLog]:
+    def get_workout(self, workout_id: int, user_id: Optional[str] = None) -> Optional[WorkoutLog]:
         """Get workout by ID"""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
         # Get workout metadata
-        cursor.execute("SELECT * FROM workouts WHERE id = ?", (workout_id,))
+        cursor.execute("SELECT * FROM workouts WHERE id = ? AND user_id IS ?", (workout_id, user_id))
         workout_row = cursor.fetchone()
 
         if not workout_row:
@@ -219,7 +233,8 @@ class WorkoutLogger:
     def get_workouts_by_date_range(
         self,
         start_date: str,
-        end_date: str
+        end_date: str,
+        user_id: Optional[str] = None
     ) -> List[WorkoutLog]:
         """Get all workouts in date range"""
         conn = sqlite3.connect(self.db_path)
@@ -227,35 +242,37 @@ class WorkoutLogger:
 
         cursor.execute("""
             SELECT id FROM workouts
-            WHERE date BETWEEN ? AND ?
+            WHERE date BETWEEN ? AND ? AND user_id IS ?
             ORDER BY date DESC
-        """, (start_date, end_date))
+        """, (start_date, end_date, user_id))
 
         workout_ids = [row[0] for row in cursor.fetchall()]
         conn.close()
 
-        return [self.get_workout(wid) for wid in workout_ids]
+        return [self.get_workout(wid, user_id) for wid in workout_ids]
 
-    def get_recent_workouts(self, limit: int = 10) -> List[WorkoutLog]:
+    def get_recent_workouts(self, limit: int = 10, user_id: Optional[str] = None) -> List[WorkoutLog]:
         """Get most recent workouts"""
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
         cursor.execute("""
             SELECT id FROM workouts
+            WHERE user_id IS ?
             ORDER BY date DESC, created_at DESC
             LIMIT ?
-        """, (limit,))
+        """, (user_id, limit))
 
         workout_ids = [row[0] for row in cursor.fetchall()]
         conn.close()
 
-        return [self.get_workout(wid) for wid in workout_ids]
+        return [self.get_workout(wid, user_id) for wid in workout_ids]
 
     def get_exercise_history(
         self,
         exercise_name: str,
-        limit: int = 20
+        limit: int = 20,
+        user_id: Optional[str] = None
     ) -> List[Dict]:
         """
         Get performance history for an exercise.
@@ -275,10 +292,10 @@ class WorkoutLogger:
                 s.notes
             FROM sets s
             JOIN workouts w ON s.workout_id = w.id
-            WHERE s.exercise_name = ?
+            WHERE s.exercise_name = ? AND w.user_id IS ?
             ORDER BY w.date DESC, s.set_order
             LIMIT ?
-        """, (exercise_name, limit))
+        """, (exercise_name, user_id, limit))
 
         rows = cursor.fetchall()
         conn.close()
@@ -309,7 +326,8 @@ class WorkoutLogger:
         self,
         exercise_name: str,
         start_date: Optional[str] = None,
-        end_date: Optional[str] = None
+        end_date: Optional[str] = None,
+        user_id: Optional[str] = None
     ) -> Dict:
         """
         Calculate strength progress for an exercise over time.
@@ -317,7 +335,7 @@ class WorkoutLogger:
         Returns:
             dict with starting 1RM, current 1RM, gain, percentage gain
         """
-        history = self.get_exercise_history(exercise_name, limit=100)
+        history = self.get_exercise_history(exercise_name, limit=100, user_id=user_id)
 
         if not history:
             return {
@@ -359,7 +377,7 @@ class WorkoutLogger:
             'trend': 'improving' if gain_lbs > 0 else 'declining'
         }
 
-    def get_workout_stats(self, days: int = 30) -> Dict:
+    def get_workout_stats(self, days: int = 30, user_id: Optional[str] = None) -> Dict:
         """
         Get workout statistics for last N days.
 
@@ -369,7 +387,7 @@ class WorkoutLogger:
         start_date = (date.today() - timedelta(days=days)).isoformat()
         end_date = date.today().isoformat()
 
-        workouts = self.get_workouts_by_date_range(start_date, end_date)
+        workouts = self.get_workouts_by_date_range(start_date, end_date, user_id)
 
         if not workouts:
             return {
@@ -402,16 +420,24 @@ class WorkoutLogger:
             'workouts_per_week': (len(workouts) / days) * 7
         }
 
-    def delete_workout(self, workout_id: int):
-        """Delete workout and all associated sets"""
+    def delete_workout(self, workout_id: int, user_id: Optional[str] = None) -> bool:
+        """
+        Delete a workout and all associated sets, if owned by user_id.
+
+        Returns:
+            True if deleted, False if no such workout for this owner
+        """
         conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("DELETE FROM sets WHERE workout_id = ?", (workout_id,))
-        cursor.execute("DELETE FROM workouts WHERE id = ?", (workout_id,))
-
-        conn.commit()
-        conn.close()
+        try:
+            with conn:  # one transaction
+                deleted = conn.execute(
+                    "DELETE FROM workouts WHERE id = ? AND user_id IS ?", (workout_id, user_id)
+                ).rowcount > 0
+                if deleted:
+                    conn.execute("DELETE FROM sets WHERE workout_id = ?", (workout_id,))
+            return deleted
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

@@ -384,8 +384,8 @@ async def push_changes(
 
             existing = db.query(WeightEntry).filter(
                 and_(
-                    WeightEntry.id == entry_id,
-                    WeightEntry.user_id == current_user.user_id
+                    WeightEntry.user_id == current_user.user_id,
+                    or_(WeightEntry.id == entry_id, WeightEntry.date == we_data["date"])
                 )
             ).first()
 
@@ -401,8 +401,9 @@ async def push_changes(
                 continue
             else:
                 # New entry - create (EWMA will be recalculated on server)
+                # The server assigns the id: client-chosen ids could collide with
+                # (or reserve) ids belonging to other users
                 new_entry = WeightEntry(
-                    id=entry_id,
                     user_id=current_user.user_id,
                     date=we_data["date"],
                     weight_lbs=we_data["weight_lbs"],
@@ -410,9 +411,19 @@ async def push_changes(
                     created_at=client_created_at
                 )
                 db.add(new_entry)
+                db.flush()  # so a repeated date later in this batch is seen
 
         # Commit all changes
         db.commit()
+
+        if changes.get("weight_entries"):
+            try:
+                # Needs src/, which the backend-only Docker image does not ship
+                from services.weight_service import get_weight_service
+            except ImportError:
+                pass
+            else:
+                get_weight_service().recalculate_all_trends(db, current_user.user_id)
 
         return {
             "success": True,

@@ -5,9 +5,16 @@ Defines data validation models for all API endpoints.
 Separates from SQLAlchemy models for clean API contracts.
 """
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Optional, List
 from datetime import datetime
+
+
+def _date_to_datetime(value):
+    """The SQLite loggers only store a date; read it as midnight."""
+    if isinstance(value, str) and len(value) == 10:
+        return f"{value}T00:00:00"
+    return value
 
 
 # ============================================
@@ -30,14 +37,18 @@ class UserProfileBase(BaseModel):
     equipment_access: Optional[str] = Field(None, pattern="^(minimal|home_gym|planet_fitness|commercial_gym)$")
 
 
+ACTIVITY_PATTERN = "^(sedentary|lightly_active|moderately_active|very_active|extremely_active)$"
+
+
 class UserProfileCreate(UserProfileBase):
     """Schema for creating a new user profile"""
-    email: EmailStr
+    email: Optional[EmailStr] = None  # Ignored: the email comes from the auth token
+    activity_level: Optional[str] = Field(None, pattern=ACTIVITY_PATTERN)
 
 
 class UserProfileUpdate(UserProfileBase):
     """Schema for updating user profile (all fields optional)"""
-    pass
+    activity_level: Optional[str] = Field(None, pattern=ACTIVITY_PATTERN)
 
 
 class UserProfileResponse(UserProfileBase):
@@ -57,6 +68,32 @@ class UserProfileResponse(UserProfileBase):
 
     class Config:
         from_attributes = True  # Enable ORM mode for SQLAlchemy models
+
+
+class MacroTargets(BaseModel):
+    """Manually entered daily calorie and macro targets"""
+    calories: int = Field(ge=800, le=10000)
+    protein_g: int = Field(ge=0, le=1000)
+    carbs_g: int = Field(ge=0, le=2000)
+    fat_g: int = Field(ge=0, le=500)
+
+
+class CalculatedTargets(BaseModel):
+    """Targets as returned (formula output is not bound by manual-entry limits)"""
+    calories: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+
+
+class TargetsResponse(BaseModel):
+    """Schema for the nutrition targets API response"""
+    activity_level: str
+    bmr: Optional[float] = None
+    tdee: Optional[float] = None
+    calculated: Optional[CalculatedTargets] = None
+    effective: Optional[CalculatedTargets] = None
+    is_custom: bool
 
 
 # ============================================
@@ -84,6 +121,8 @@ class WorkoutSetResponse(WorkoutSetBase):
     session_id: int
     timestamp: datetime
 
+    _timestamp = field_validator("timestamp", mode="before")(_date_to_datetime)
+
     class Config:
         from_attributes = True
 
@@ -106,6 +145,8 @@ class WorkoutSessionResponse(WorkoutSessionBase):
     user_id: str
     created_at: datetime
     sets: List[WorkoutSetResponse] = []
+
+    _created_at = field_validator("created_at", mode="before")(_date_to_datetime)
 
     class Config:
         from_attributes = True
@@ -183,6 +224,9 @@ class FoodEntryResponse(FoodEntryBase):
     id: int
     user_id: str
     timestamp: datetime
+    meal_type: Optional[str] = None  # Streamlit also stores "meal"
+
+    _timestamp = field_validator("timestamp", mode="before")(_date_to_datetime)
 
     class Config:
         from_attributes = True
@@ -317,3 +361,29 @@ class ErrorResponse(BaseModel):
     error: str
     detail: Optional[str] = None
     status_code: int
+
+
+# ============================================
+# Workout exercise catalog / history
+# ============================================
+
+class ExerciseInfo(BaseModel):
+    """Exercise catalog entry"""
+    name: str
+    tier: str
+    muscle_group: str
+    equipment: str
+
+
+class LastSet(BaseModel):
+    set_number: int
+    weight_lbs: float
+    reps_completed: int
+    rir: Optional[int] = None
+
+
+class LastExerciseSession(BaseModel):
+    """Most recent logged session for one exercise"""
+    exercise_name: str
+    date: str
+    sets: List[LastSet]

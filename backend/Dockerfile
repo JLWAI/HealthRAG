@@ -1,54 +1,59 @@
 # Multi-stage Dockerfile for HealthRAG Backend API
-# Optimized for production deployment (Render.com, etc.)
+#
+# BUILD CONTEXT IS THE REPO ROOT (not backend/):
+#   docker build -f backend/Dockerfile .
+# The API services import modules from ../src (food_logger, workout_logger,
+# adaptive_tdee, food_api_fdc, food_api_off), so the image mirrors the repo
+# layout: /app/backend (code + WORKDIR) and /app/src.
+# backend/Dockerfile.dockerignore limits the context to backend/ and src/
+# (BuildKit); the root .dockerignore is the fallback for legacy builders.
 
-FROM python:3.11-slim as builder
+FROM python:3.11-slim AS builder
 
-# Set working directory
-WORKDIR /app
+WORKDIR /build
 
-# Install system dependencies
 RUN apt-get update && apt-get install -y \
     gcc \
     g++ \
     libpq-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements file
-COPY requirements.txt .
+COPY backend/requirements.txt .
 
-# Install Python dependencies
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Production stage
 FROM python:3.11-slim
 
-# Set working directory
-WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
 
-# Install runtime dependencies
 RUN apt-get update && apt-get install -y \
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy Python packages from builder
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 
-# Copy application code
-COPY . .
+RUN useradd -m -u 1000 healthrag
 
-# Create non-root user
-RUN useradd -m -u 1000 healthrag && \
-    chown -R healthrag:healthrag /app
+# Same relative layout as the repo: services resolve <backend>/../src
+COPY --chown=healthrag:healthrag src/ /app/src/
+COPY --chown=healthrag:healthrag backend/ /app/backend/
+
+# SQLite food/workout logs live in <cwd>/data (FoodService/WorkoutService
+# defaults). Mount a volume here; a fresh named volume inherits this ownership.
+RUN mkdir -p /app/backend/data && chown healthrag:healthrag /app/backend/data
+
+WORKDIR /app/backend
 USER healthrag
 
-# Expose port
 EXPOSE 8000
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import httpx; httpx.get('http://localhost:8000/health', timeout=2)"
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD python -c "import httpx; httpx.get('http://localhost:8000/health', timeout=2).raise_for_status()"
 
-# Run the application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
+# Worker count comes from WEB_CONCURRENCY (uvicorn's default source; 1 if unset).
+# Food/workout logs are SQLite files, so keep this at 1 unless you move them.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]

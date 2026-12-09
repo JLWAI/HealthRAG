@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react'
-import { api } from '@/api/client'
+import { useQueryClient } from '@tanstack/react-query'
+import { api, getErrorMessage, setUnauthorizedHandler, TOKEN_KEY } from '@/api/client'
 import type { TokenData, LoginRequest, SignupRequest } from '@/api/client'
 
 interface AuthContextType {
@@ -10,19 +11,33 @@ interface AuthContextType {
   signup: (data: SignupRequest) => Promise<void>
   logout: () => Promise<void>
   error: string | null
+  sessionExpired: boolean
+  isDevMode: boolean
 }
 
 const AuthContext = createContext<AuthContextType | null>(null)
 
-const TOKEN_KEY = 'healthrag_token'
-
 // Dev mode token for local testing (backend returns dev user when Supabase not configured)
 const DEV_TOKEN = 'dev-mode-token'
+const DEV_EMAIL = 'dev@healthrag.local'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<TokenData | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [sessionExpired, setSessionExpired] = useState(false)
+  const queryClient = useQueryClient()
+
+  // A 401 from any request: drop the user so the login page shows
+  useEffect(() => {
+    setUnauthorizedHandler((previousToken) => {
+      setUser(null)
+      queryClient.clear()
+      // Failed dev-token probes are not "expired sessions"
+      if (previousToken !== DEV_TOKEN) setSessionExpired(true)
+    })
+    return () => setUnauthorizedHandler(null)
+  }, [queryClient])
 
   // Check for existing token and validate on mount
   useEffect(() => {
@@ -35,7 +50,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const { data } = await api.getMe()
           setUser(data)
         } catch {
-          // Token invalid, clear it
+          // Token invalid or expired, clear it
+          if (token !== DEV_TOKEN) setSessionExpired(true)
           localStorage.removeItem(TOKEN_KEY)
         }
       } else {
@@ -62,32 +78,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const { data: tokenResponse } = await api.login(data)
       localStorage.setItem(TOKEN_KEY, tokenResponse.access_token)
+      queryClient.clear()
+      setSessionExpired(false)
 
       // Fetch user info
       const { data: userData } = await api.getMe()
       setUser(userData)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Login failed'
+      localStorage.removeItem(TOKEN_KEY)
+      const message = getErrorMessage(err, 'Login failed')
       setError(message)
       throw err
     }
-  }, [])
+  }, [queryClient])
 
   const signup = useCallback(async (data: SignupRequest) => {
     setError(null)
     try {
       const { data: tokenResponse } = await api.signup(data)
       localStorage.setItem(TOKEN_KEY, tokenResponse.access_token)
+      queryClient.clear()
+      setSessionExpired(false)
 
       // Fetch user info
       const { data: userData } = await api.getMe()
       setUser(userData)
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Signup failed'
+      localStorage.removeItem(TOKEN_KEY)
+      const message = getErrorMessage(err, 'Signup failed')
       setError(message)
       throw err
     }
-  }, [])
+  }, [queryClient])
 
   const logout = useCallback(async () => {
     try {
@@ -96,9 +118,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Ignore logout errors (token might already be invalid)
     } finally {
       localStorage.removeItem(TOKEN_KEY)
+      queryClient.clear()
+      setSessionExpired(false)
       setUser(null)
     }
-  }, [])
+  }, [queryClient])
 
   return (
     <AuthContext.Provider
@@ -110,6 +134,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         signup,
         logout,
         error,
+        sessionExpired,
+        isDevMode: user?.email === DEV_EMAIL,
       }}
     >
       {children}

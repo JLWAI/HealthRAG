@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import type { FoodEntry } from '@/api/client'
+import type { FoodSearchSource, NewFoodEntry, NewWorkoutSession } from '@/api/client'
 
 // Query keys for cache management
 export const queryKeys = {
@@ -8,8 +8,7 @@ export const queryKeys = {
   weights: (days?: number) => ['weights', days] as const,
   weightTrend: (days?: number) => ['weightTrend', days] as const,
   dailyNutrition: (date?: string) => ['dailyNutrition', date] as const,
-  foodLog: (date?: string) => ['foodLog', date] as const,
-  foodSearch: (query: string) => ['foodSearch', query] as const,
+  foodSearch: (query: string, source: FoodSearchSource) => ['foodSearch', source, query] as const,
   workouts: ['workouts'] as const,
 }
 
@@ -50,11 +49,12 @@ export function useWeightTrend(days?: number) {
       const { data } = await api.getWeightTrend(days)
       // API returns { entries: [...], ewma_alpha, latest_trend, ... }
       // Transform to array format expected by frontend
-      const entries = (data as { entries?: Array<{ date: string; weight_lbs: number; trend_weight_lbs: number }> })?.entries || []
+      const entries = (data as unknown as { entries?: Array<{ date: string; weight_lbs: number; trend_weight_lbs: number }> })?.entries || []
       return entries.map(entry => ({
         date: entry.date,
         weight_lbs: entry.weight_lbs,
         trend_weight: entry.trend_weight_lbs,
+        seven_day_avg: undefined as number | undefined, // not provided by the API
       }))
     },
   })
@@ -87,22 +87,11 @@ export function useDailyNutrition(date?: string) {
   })
 }
 
-export function useFoodLog(date?: string) {
+export function useFoodSearch(query: string, source: FoodSearchSource) {
   return useQuery({
-    queryKey: queryKeys.foodLog(date),
+    queryKey: queryKeys.foodSearch(query, source),
     queryFn: async () => {
-      const { data } = await api.getFoodLog(date)
-      return data
-    },
-  })
-}
-
-export function useFoodSearch(query: string) {
-  return useQuery({
-    queryKey: queryKeys.foodSearch(query),
-    queryFn: async () => {
-      if (!query || query.length < 2) return []
-      const { data } = await api.searchFood(query)
+      const { data } = await api.searchFood(query, source)
       return data
     },
     enabled: query.length >= 2,
@@ -114,19 +103,69 @@ export function useLogFood() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async (data: Omit<FoodEntry, 'id' | 'logged_at'>) => {
+    mutationFn: async (data: NewFoodEntry) => {
       const response = await api.logFood(data)
       return response.data
     },
-    onSuccess: () => {
+    // onSettled: a failed response does not guarantee the entry was not saved
+    onSettled: () => {
       // Invalidate nutrition queries to refetch
       queryClient.invalidateQueries({ queryKey: ['dailyNutrition'] })
-      queryClient.invalidateQueries({ queryKey: ['foodLog'] })
+      queryClient.invalidateQueries({ queryKey: ['foodSearch'] })
+    },
+  })
+}
+
+// Workout hooks
+export function useWorkoutSessions(limit = 10) {
+  return useQuery({
+    queryKey: [...queryKeys.workouts, 'sessions', limit],
+    queryFn: async () => (await api.getWorkoutSessions(limit)).data,
+  })
+}
+
+export function useExerciseSearch(q: string) {
+  return useQuery({
+    queryKey: ['exerciseSearch', q],
+    queryFn: async () => (await api.searchExercises(q, 10)).data,
+    staleTime: 1000 * 60 * 30,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useLastExercise(name: string) {
+  return useQuery({
+    queryKey: ['lastExercise', name],
+    queryFn: () => api.getLastExercise(name),
+    enabled: name.length > 0,
+    retry: false,
+  })
+}
+
+export function useLogWorkout() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (data: NewWorkoutSession) => (await api.logWorkout(data)).data,
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.workouts })
+      queryClient.invalidateQueries({ queryKey: ['lastExercise'] })
+    },
+  })
+}
+
+export function useDeleteWorkout() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.deleteWorkoutSession(id),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.workouts })
+      queryClient.invalidateQueries({ queryKey: ['lastExercise'] })
     },
   })
 }
 
 // Utility hook for today's date
 export function useToday() {
-  return new Date().toISOString().split('T')[0]
+  // Local calendar date; toISOString() would give the UTC date
+  return new Date().toLocaleDateString('en-CA')
 }

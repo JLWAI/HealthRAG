@@ -15,6 +15,7 @@ src_path = Path(__file__).parent.parent.parent / "src"
 sys.path.insert(0, str(src_path))
 
 from workout_logger import WorkoutLogger, WorkoutLog, WorkoutSet
+from services.ownership import storage_owner
 
 
 class WorkoutService:
@@ -74,7 +75,7 @@ class WorkoutService:
                 exercise_name=s["exercise_name"],
                 weight_lbs=s["weight_lbs"],
                 reps=s["reps_completed"],
-                rir=s.get("rir", 2),  # Default RIR = 2
+                rir=s["rir"] if s.get("rir") is not None else 2,  # sets.rir is NOT NULL; default RIR = 2
                 notes=s.get("notes")
             )
             for s in sets
@@ -95,7 +96,7 @@ class WorkoutService:
         )
 
         # Log workout and return ID
-        return self.logger.log_workout(workout)
+        return self.logger.log_workout(workout, storage_owner(user_id))
 
     def get_workout_session(self, workout_id: int, user_id: str) -> Optional[WorkoutLog]:
         """
@@ -108,8 +109,7 @@ class WorkoutService:
         Returns:
             WorkoutLog object or None if not found
         """
-        # TODO: Add user_id authorization check
-        return self.logger.get_workout(workout_id)
+        return self.logger.get_workout(workout_id, storage_owner(user_id))
 
     def get_workouts_by_date_range(
         self,
@@ -131,8 +131,7 @@ class WorkoutService:
         if end_date is None:
             end_date = date.today().isoformat()
 
-        # TODO: Add user_id filtering in query
-        return self.logger.get_workouts_by_date_range(start_date, end_date)
+        return self.logger.get_workouts_by_date_range(start_date, end_date, storage_owner(user_id))
 
     def get_recent_workouts(self, user_id: str, limit: int = 10) -> List[WorkoutLog]:
         """
@@ -145,8 +144,49 @@ class WorkoutService:
         Returns:
             List of WorkoutLog objects (most recent first)
         """
-        # TODO: Add user_id filtering in query
-        return self.logger.get_recent_workouts(limit)
+        return self.logger.get_recent_workouts(limit, storage_owner(user_id))
+
+    def get_last_exercise_session(self, user_id: str, exercise_name: str) -> Optional[dict]:
+        """
+        Sets from the user's most recent session containing an exercise
+        (case-insensitive name match), numbered 1..n within that exercise.
+        """
+        import sqlite3
+
+        conn = sqlite3.connect(self.logger.db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            owner = storage_owner(user_id)
+            row = conn.execute(
+                """
+                SELECT w.id, w.date FROM workouts w
+                JOIN sets s ON s.workout_id = w.id
+                WHERE LOWER(s.exercise_name) = LOWER(?) AND w.user_id IS ?
+                ORDER BY w.date DESC, w.id DESC LIMIT 1
+                """,
+                (exercise_name, owner),
+            ).fetchone()
+            if not row:
+                return None
+            rows = conn.execute(
+                """
+                SELECT exercise_name, weight_lbs, reps, rir FROM sets
+                WHERE workout_id = ? AND LOWER(exercise_name) = LOWER(?)
+                ORDER BY set_order, id
+                """,
+                (row["id"], exercise_name),
+            ).fetchall()
+        finally:
+            conn.close()
+        return {
+            "exercise_name": rows[0]["exercise_name"],
+            "date": row["date"],
+            "sets": [
+                {"set_number": i, "weight_lbs": r["weight_lbs"],
+                 "reps_completed": r["reps"], "rir": r["rir"]}
+                for i, r in enumerate(rows, 1)
+            ],
+        }
 
     def delete_workout_session(self, workout_id: int, user_id: str) -> bool:
         """
@@ -157,12 +197,9 @@ class WorkoutService:
             user_id: User UUID (for authorization)
 
         Returns:
-            True if deleted, False if not found
+            True if deleted, False if not found or owned by someone else
         """
-        # TODO: Add user_id authorization check
-        # TODO: Add delete method to WorkoutLogger
-        # For now, return False (not implemented)
-        return False
+        return self.logger.delete_workout(workout_id, storage_owner(user_id))
 
 
 # Singleton instance
