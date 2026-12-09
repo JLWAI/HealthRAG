@@ -41,10 +41,17 @@ live: `dev`, `production`, or `auth-unconfigured`.
 4. **Migrate** (automatic, idempotent: `create_all` + weight unique-per-user):
    `docker compose run --rm --no-deps healthrag-api python models/database.py`.
    Not run at API startup on purpose; run it on every deploy.
-5. **Verify**: script fails unless `/health` has `"failed_endpoints":[]` and the
+5. **Verify**: script fails unless `/health` has `"database":"ok"`,
+   `"failed_endpoints":[]` and the
    web container serves `/` and proxies `/health`. Manually:
    `curl http://192.168.0.210:3000/health` and open `http://192.168.0.210:3000`
    on the phone, then log a food and check the daily totals.
+
+   `/health` runs `SELECT 1` against the database (3 s timeout). If it fails the
+   endpoint returns HTTP 503 with `"status":"unhealthy"` and `"database":"error"`
+   (cause is logged in the API container, not returned), so the container
+   healthcheck and the deploy script fail instead of reporting a healthy API
+   with a broken DB (e.g. a wrong `DB_PASSWORD`).
 
 Manual equivalent (on the host):
 

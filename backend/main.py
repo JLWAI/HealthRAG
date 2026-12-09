@@ -13,7 +13,11 @@ Full API with all endpoints:
 Note: When Supabase is not configured, API runs in DEV_MODE with a test user.
 """
 
+import asyncio
+import logging
+
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
 import os
@@ -91,23 +95,51 @@ app.add_middleware(
 
 
 # Health Check Endpoint
+DB_CHECK_TIMEOUT_SECONDS = 3.0
+logger = logging.getLogger("healthrag.health")
+
+
+def _check_database() -> None:
+    """Blocking SELECT 1 against the SQLAlchemy engine (run in a thread)."""
+    from sqlalchemy import text
+    from models.database import engine
+
+    with engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+
+
+async def database_ok() -> bool:
+    """True if the DB answers SELECT 1 within the timeout; never raises."""
+    try:
+        await asyncio.wait_for(
+            asyncio.to_thread(_check_database), timeout=DB_CHECK_TIMEOUT_SECONDS
+        )
+        return True
+    except Exception as e:  # includes asyncio.TimeoutError; log server-side only
+        logger.error("Health check: database check failed: %s: %s", type(e).__name__, e)
+        return False
+
+
 @app.get("/health", tags=["Health"])
 async def health_check():
     """
     Health check endpoint for monitoring and load balancers.
 
-    Returns:
-        dict: API status and version
+    Returns 200 when healthy; 503 (same body, status "unhealthy",
+    database "error") when the database is unreachable.
     """
-    return {
-        "status": "healthy",
+    db_ok = await database_ok()
+    body = {
+        "status": "healthy" if db_ok else "unhealthy",
         "service": "HealthRAG API",
         "version": "0.2.0",
         "mode": auth_mode(),
         "environment": os.getenv("ENVIRONMENT", "development"),
         "loaded_endpoints": loaded_endpoints,
-        "failed_endpoints": failed_endpoints
+        "failed_endpoints": failed_endpoints,
+        "database": "ok" if db_ok else "error",
     }
+    return JSONResponse(content=body, status_code=200 if db_ok else 503)
 
 
 @app.get("/", tags=["Root"])
