@@ -1,5 +1,9 @@
 # HealthRAG Backend - Homelab Quick Reference
 
+> **PWA MVP (current):** the stack now includes the PWA (`healthrag-web`, port 3000),
+> builds from the repo root, and the host is 192.168.0.210 under `/opt/healthrag`.
+> Follow [`docs/PWA_MVP_DEPLOY.md`](../docs/PWA_MVP_DEPLOY.md); IPs/paths below are historical.
+
 Quick commands for common homelab operations.
 
 ---

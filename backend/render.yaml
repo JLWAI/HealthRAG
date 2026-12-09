@@ -9,8 +9,9 @@ services:
     plan: free  # Change to 'starter' ($7/mo) for production
     region: oregon  # Closest to West Coast users
     branch: main
+    # Context is the repo root: the API imports shared modules from src/
     dockerfilePath: ./backend/Dockerfile
-    dockerContext: ./backend
+    dockerContext: .
 
     # Environment variables
     envVars:
@@ -22,6 +23,11 @@ services:
 
       - key: API_PORT
         value: 8000
+
+      # Single worker: food/workout logs are SQLite files. NOTE: without a
+      # persistent disk mounted at /app/backend/data they reset on every deploy.
+      - key: WEB_CONCURRENCY
+        value: 1
 
       # CRITICAL: Set these in Render dashboard (do NOT commit secrets)
       - key: SUPABASE_URL
