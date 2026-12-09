@@ -9,9 +9,15 @@ CRUD operations for workout tracking:
 - DELETE /api/workouts/sessions/{id} - Delete session
 """
 
+import sys
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from typing import List, Optional
 from datetime import date
+
+# src/ holds exercise_database (same layout in the repo and in the container)
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "src"))
 
 from models.schemas import (
     WorkoutSessionCreate,
@@ -46,14 +52,21 @@ async def search_exercises(
     limit: int = Query(20, ge=1, le=50),
     current_user: TokenData = Depends(get_current_user),
 ):
-    """Search the exercise catalog: prefix matches first, then by tier."""
+    """Search the exercise catalog: name-prefix, then word-prefix, then substring matches; ties by tier."""
     needle = q.strip().lower()
     matches = []
     for ex in ALL_EXERCISES:
         name = ex.display_name.lower()
         if needle and needle not in name:
             continue
-        matches.append((0 if needle and name.startswith(needle) else 1,
+        # Name prefix first, then earlier word-prefix matches ("bench" -> "Barbell Bench Press"
+        # before "... (Machine or Incline Bench)"), then plain substring matches
+        rank = 99
+        if needle:
+            words = name.replace("(", " ").replace(")", " ").split()
+            hits = [i for i, w in enumerate(words) if w.startswith(needle)]
+            rank = 0 if name.startswith(needle) else (1 + hits[0] if hits else 99)
+        matches.append((rank,
                         _TIER_ORDER.get(ex.tier.value, 9), name, ex))
     matches.sort(key=lambda m: m[:3])
     return [_exercise_info(m[3]) for m in matches[:limit]]
