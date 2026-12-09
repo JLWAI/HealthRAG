@@ -20,6 +20,7 @@ pydantic-settings==2.1.0  # Environment variables
 # HTTP Client (for external APIs)
 httpx==0.25.2  # Compatible with supabase 2.3.4 (requires <0.26)
 aiohttp==3.9.1
+requests==2.31.0  # src/food_api_fdc.py + src/food_api_off.py (food search)
 
 # Development & Testing
 pytest==7.4.3

@@ -1,0 +1,14 @@
+# Build-context filter for backend/Dockerfile (context = repo root).
+# BuildKit uses this file instead of the root .dockerignore for this Dockerfile.
+# Allowlist: only the backend API and the shared src/ modules are sent.
+*
+!backend/
+!src/
+
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.env
+**/.env.*
+backend/data/
+src/data/

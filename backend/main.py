@@ -27,6 +27,24 @@ loaded_endpoints = []
 failed_endpoints = []
 
 
+def auth_mode() -> str:
+    """
+    Report the auth mode actually enforced by api.auth.
+
+    "dev": DEV_MODE bypass (no Supabase AND ENVIRONMENT=development)
+    "production": Supabase configured, tokens required
+    "auth-unconfigured": no Supabase and not development; protected routes reject
+    "auth-unavailable": the auth module failed to import
+    """
+    try:
+        from api import auth as auth_module
+    except Exception:
+        return "auth-unavailable"
+    if auth_module.DEV_MODE:
+        return "dev"
+    return "production" if auth_module.SUPABASE_CONFIGURED else "auth-unconfigured"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -34,8 +52,8 @@ async def lifespan(app: FastAPI):
     Handles startup and shutdown events.
     """
     # Startup
-    dev_mode = os.getenv("SUPABASE_URL", "").startswith("https://placeholder") or not os.getenv("SUPABASE_URL")
-    mode = "DEV_MODE (auth bypassed)" if dev_mode else "PRODUCTION"
+    mode = auth_mode()
+    mode = "DEV_MODE (auth bypassed)" if mode == "dev" else mode.upper()
 
     print(f"🚀 HealthRAG API starting up ({mode})...")
     print(f"📍 Environment: {os.getenv('ENVIRONMENT', 'development')}")
@@ -81,12 +99,11 @@ async def health_check():
     Returns:
         dict: API status and version
     """
-    dev_mode = os.getenv("SUPABASE_URL", "").startswith("https://placeholder") or not os.getenv("SUPABASE_URL")
     return {
         "status": "healthy",
         "service": "HealthRAG API",
         "version": "0.2.0",
-        "mode": "dev" if dev_mode else "production",
+        "mode": auth_mode(),
         "environment": os.getenv("ENVIRONMENT", "development"),
         "loaded_endpoints": loaded_endpoints,
         "failed_endpoints": failed_endpoints
@@ -101,7 +118,7 @@ async def root():
     Returns:
         dict: Welcome message with links
     """
-    dev_mode = os.getenv("SUPABASE_URL", "").startswith("https://placeholder") or not os.getenv("SUPABASE_URL")
+    dev_mode = auth_mode() == "dev"
     return {
         "message": "Welcome to HealthRAG API",
         "mode": "dev (auth bypassed - use any Bearer token)" if dev_mode else "production",

@@ -84,3 +84,16 @@ test-results/
 playwright-report/
 trace-results/
 .playwright/
+
+# Fallback filters for backend/Dockerfile when BuildKit's
+# backend/Dockerfile.dockerignore is not used (context = repo root)
+.claude/
+.codex/
+.github/
+**/node_modules/
+**/__pycache__/
+**/.env
+**/.env.local
+**/.env.homelab
+backend/data/
+frontend/dist/
