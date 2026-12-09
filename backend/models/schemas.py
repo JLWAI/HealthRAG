@@ -361,3 +361,29 @@ class ErrorResponse(BaseModel):
     error: str
     detail: Optional[str] = None
     status_code: int
+
+
+# ============================================
+# Workout exercise catalog / history
+# ============================================
+
+class ExerciseInfo(BaseModel):
+    """Exercise catalog entry"""
+    name: str
+    tier: str
+    muscle_group: str
+    equipment: str
+
+
+class LastSet(BaseModel):
+    set_number: int
+    weight_lbs: float
+    reps_completed: int
+    rir: Optional[int] = None
+
+
+class LastExerciseSession(BaseModel):
+    """Most recent logged session for one exercise"""
+    exercise_name: str
+    date: str
+    sets: List[LastSet]
