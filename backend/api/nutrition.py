@@ -154,7 +154,7 @@ async def get_food_entries(
                 date=e.date,
                 meal_type=e.meal_type,
                 food_name=e.food_name,
-                serving_size="",  # TODO: Get from food table
+                serving_size=e.serving_size or "",
                 serving_quantity=e.servings,
                 calories=e.calories,
                 protein_g=e.protein_g,
@@ -200,7 +200,7 @@ async def get_daily_nutrition_totals(
                     date=e.date,
                     meal_type=e.meal_type,
                     food_name=e.food_name,
-                    serving_size="",  # TODO: Get from food table
+                    serving_size=e.serving_size or "",
                     serving_quantity=e.servings,
                     calories=e.calories,
                     protein_g=e.protein_g,

@@ -70,6 +70,7 @@ class FoodEntry:
     fat_g: float
     meal_type: Optional[str] = None  # "meal" or "snack"
     notes: Optional[str] = None
+    serving_size: Optional[str] = None  # Description from the food row (e.g. "6 oz")
 
 
 @dataclass
@@ -357,7 +358,8 @@ class FoodLogger:
         cursor.execute("""
             SELECT
                 fe.*,
-                f.name as food_name
+                f.name as food_name,
+                f.serving_size as food_serving_size
             FROM food_entries fe
             JOIN foods f ON fe.food_id = f.id
             WHERE fe.date = ? AND fe.user_id IS ?
@@ -391,7 +393,8 @@ class FoodLogger:
                 carbs_g=row['carbs_g'],
                 fat_g=row['fat_g'],
                 meal_type=row['meal_type'],
-                notes=row['notes']
+                notes=row['notes'],
+                serving_size=row['food_serving_size']
             )
             meals[meal_type].append(entry)
 
