@@ -108,7 +108,9 @@ $DC up -d
 echo "⏳ Waiting for API to become healthy..."
 HEALTH=""
 for _ in $(seq 1 30); do
-    if HEALTH="$(curl -fsS "http://localhost:$API_PORT/health" 2>/dev/null)"; then break; fi
+    # No -f: a 503 (database down) still returns the JSON body we want to show
+    HEALTH="$(curl -sS "http://localhost:$API_PORT/health" 2>/dev/null || true)"
+    if echo "$HEALTH" | grep -q '"database":"ok"'; then break; fi
     sleep 2
 done
 
@@ -120,6 +122,12 @@ echo ""
 echo "🔍 /health: $HEALTH"
 if [ -z "$HEALTH" ]; then
     echo "❌ API health check failed"
+    $DC logs --tail=50 healthrag-api
+    exit 1
+fi
+# The database must answer (503 + "database":"error" otherwise)
+if ! echo "$HEALTH" | grep -q '"database":"ok"'; then
+    echo "❌ API cannot reach the database (check DB_PASSWORD / healthrag-db)"
     $DC logs --tail=50 healthrag-api
     exit 1
 fi
