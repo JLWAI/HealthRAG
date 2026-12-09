@@ -4,6 +4,8 @@ import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { AuthProvider, useAuth } from '@/contexts/AuthContext'
 import { Dashboard } from '@/components/Dashboard'
 import { FoodPage } from '@/components/FoodPage'
+import { LoginPage } from '@/components/LoginPage'
+import { Button } from '@/components/ui/button'
 import './index.css'
 
 // Create a client
@@ -23,7 +25,7 @@ function subscribeToHash(onChange: () => void) {
 
 // App content component that uses auth
 function AppContent() {
-  const { isLoading, isAuthenticated, user } = useAuth()
+  const { isLoading, isAuthenticated, user, logout, isDevMode } = useAuth()
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash)
   const isFood = hash === '#food'
 
@@ -33,6 +35,10 @@ function AppContent() {
         <div className="animate-pulse text-muted-foreground">Loading...</div>
       </div>
     )
+  }
+
+  if (!isAuthenticated) {
+    return <LoginPage />
   }
 
   return (
@@ -70,10 +76,15 @@ function AppContent() {
             >
               Settings
             </a>
-            {isAuthenticated && user && (
-              <span className="text-xs text-muted-foreground ml-2">
+            {user && (
+              <span className="hidden sm:inline text-xs text-muted-foreground ml-2">
                 {user.email}
               </span>
+            )}
+            {!isDevMode && (
+              <Button variant="ghost" size="sm" onClick={() => void logout()}>
+                Sign out
+              </Button>
             )}
           </nav>
         </div>
