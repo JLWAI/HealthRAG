@@ -1,6 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import type { FoodSearchSource, NewFoodEntry } from '@/api/client'
+import type { FoodSearchSource, NewFoodEntry, NewWorkoutSession } from '@/api/client'
 
 // Query keys for cache management
 export const queryKeys = {
@@ -112,6 +112,54 @@ export function useLogFood() {
       // Invalidate nutrition queries to refetch
       queryClient.invalidateQueries({ queryKey: ['dailyNutrition'] })
       queryClient.invalidateQueries({ queryKey: ['foodSearch'] })
+    },
+  })
+}
+
+// Workout hooks
+export function useWorkoutSessions(limit = 10) {
+  return useQuery({
+    queryKey: [...queryKeys.workouts, 'sessions', limit],
+    queryFn: async () => (await api.getWorkoutSessions(limit)).data,
+  })
+}
+
+export function useExerciseSearch(q: string) {
+  return useQuery({
+    queryKey: ['exerciseSearch', q],
+    queryFn: async () => (await api.searchExercises(q, 10)).data,
+    staleTime: 1000 * 60 * 30,
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useLastExercise(name: string) {
+  return useQuery({
+    queryKey: ['lastExercise', name],
+    queryFn: () => api.getLastExercise(name),
+    enabled: name.length > 0,
+    retry: false,
+  })
+}
+
+export function useLogWorkout() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async (data: NewWorkoutSession) => (await api.logWorkout(data)).data,
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.workouts })
+      queryClient.invalidateQueries({ queryKey: ['lastExercise'] })
+    },
+  })
+}
+
+export function useDeleteWorkout() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.deleteWorkoutSession(id),
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.workouts })
+      queryClient.invalidateQueries({ queryKey: ['lastExercise'] })
     },
   })
 }
